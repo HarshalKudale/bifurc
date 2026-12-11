@@ -294,7 +294,7 @@ fn manifest_urls() -> Vec<String> {
 
 /// The manifest, from the first of `urls` that has it.
 async fn fetch(urls: Vec<String>) -> Result<Value, EngineError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::utils::tls::install_crypto_provider();
     let client = reqwest::Client::builder().timeout(FETCH_TIMEOUT).user_agent(USER_AGENT).build().map_err(|e| {
         EngineError::engine(e.to_string()).keyed("updates.client_failed", json!({ "detail": e.to_string() }))
     })?;

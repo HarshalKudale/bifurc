@@ -111,7 +111,7 @@ pub(super) mod tests {
     pub(in crate::proxy) const ESTABLISHED: &[u8] = b"HTTP/1.1 200 Connection Established\r\n\r\n";
 
     fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-        Arc::new(rustls::crypto::ring::default_provider())
+        Arc::new(crate::utils::tls::crypto_provider())
     }
 
     /// A server configuration for `localhost` and a client configuration that trusts it.

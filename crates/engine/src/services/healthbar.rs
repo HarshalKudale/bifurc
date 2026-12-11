@@ -181,7 +181,7 @@ mod tests {
 
     #[tokio::test]
     async fn healthy_and_unhealthy_statuses_are_both_ok_probes() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::utils::tls::install_crypto_provider();
         let port =
             serve("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Test: a\r\nConnection: close\r\n\r\nhi", false).await;
         let result = check_url(&format!("http://127.0.0.1:{port}/")).await;
@@ -204,7 +204,7 @@ mod tests {
 
     #[tokio::test]
     async fn closed_port_and_bad_urls_are_error_results() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::utils::tls::install_crypto_provider();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);

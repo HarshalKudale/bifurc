@@ -667,7 +667,7 @@ mod tests {
     async fn certificates_are_checked_unless_the_settings_say_not_to() {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::try_from(certified.signing_key.serialize_der()).unwrap();
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::utils::tls::install_crypto_provider();
         let config = rustls::ServerConfig::builder()
             .with_no_client_auth()
             .with_single_cert(vec![certified.cert.der().clone()], key)

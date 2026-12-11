@@ -59,7 +59,7 @@ fn main() {
     notice(&format!("starting: engine {ENGINE_VERSION}, pid {}", std::process::id()));
 
     // Outbound TLS and the interception proxy share one crypto provider.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    bifurc_engine::utils::tls::install_crypto_provider();
 
     // Handlers do blocking file and git work; a few workers keep the proxy responsive. Capped for a desktop app.
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, 4);

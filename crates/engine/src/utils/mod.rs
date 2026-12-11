@@ -14,3 +14,4 @@ pub mod randomizer;
 pub mod regex;
 pub mod replay;
 pub mod send_html;
+pub mod tls;

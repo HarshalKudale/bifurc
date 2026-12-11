@@ -110,7 +110,7 @@ fn upstream(what: &str, error: impl std::fmt::Display) -> EngineError {
 /// Downloads the program from its GitHub release and installs it, after checking it against the checksum the
 /// release lists for it. A release that lists none is not trusted.
 pub(crate) async fn install() -> Result<Value> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::utils::tls::install_crypto_provider();
     let asset = asset_name().ok_or_else(|| {
         EngineError::bad_request(format!(
             "there is no cloudflared build for {} {}",

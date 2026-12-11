@@ -51,7 +51,7 @@ pub fn enable_https(root: &ScratchRoot) -> std::sync::Arc<rustls::ClientConfig> 
     for cert in <rustls::pki_types::CertificateDer<'_> as rustls::pki_types::pem::PemObject>::pem_slice_iter(&pem) {
         roots.add(cert.expect("a certificate")).expect("a usable root");
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::utils::tls::crypto_provider());
     Arc::new(
         rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

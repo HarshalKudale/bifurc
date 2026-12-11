@@ -127,7 +127,7 @@ fn build_server_config(ca: &LoadedCa, hostname: &str) -> Result<rustls::ServerCo
     let chain = vec![CertificateDer::from(cert.der().to_vec())];
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pair.serialize_der()));
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::utils::tls::crypto_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
@@ -183,7 +183,7 @@ pub fn listener_server_config() -> Result<Arc<rustls::ServerConfig>, String> {
     if !is_ca_loaded() {
         return Err("CA not loaded".to_string());
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::utils::tls::crypto_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
