@@ -124,8 +124,8 @@ mod sni {
         const PNG: &[u8] = include_bytes!("../../../build/tray-icon.png");
 
         let decoded = (|| {
-            let mut reader = png::Decoder::new(PNG).read_info()?;
-            let mut rgba = vec![0; reader.output_buffer_size()];
+            let mut reader = png::Decoder::new(std::io::Cursor::new(PNG)).read_info()?;
+            let mut rgba = vec![0; reader.output_buffer_size().ok_or(png::DecodingError::LimitsExceeded)?];
             let info = reader.next_frame(&mut rgba)?;
             rgba.truncate(info.buffer_size());
             Ok::<_, png::DecodingError>((info.width, info.height, rgba))
@@ -224,8 +224,8 @@ mod tray {
         const PNG: &[u8] = include_bytes!("../../../build/tray-icon.png");
 
         let decoded = (|| {
-            let mut reader = png::Decoder::new(PNG).read_info()?;
-            let mut rgba = vec![0; reader.output_buffer_size()];
+            let mut reader = png::Decoder::new(std::io::Cursor::new(PNG)).read_info()?;
+            let mut rgba = vec![0; reader.output_buffer_size().ok_or(png::DecodingError::LimitsExceeded)?];
             let info = reader.next_frame(&mut rgba)?;
             rgba.truncate(info.buffer_size());
             Ok::<_, png::DecodingError>((info.width, info.height, rgba))

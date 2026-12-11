@@ -311,7 +311,7 @@ mod tests {
         let (id, url) =
             (started["captureId"].as_str().unwrap().to_string(), started["url"].as_str().unwrap().to_string());
         assert!(url.starts_with("https://") && url.ends_with(".trycloudflare.com"), "{url}");
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::utils::tls::install_crypto_provider();
         let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().unwrap();
         let waiting = tokio::spawn({
             let id = id.clone();

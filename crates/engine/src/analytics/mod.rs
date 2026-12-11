@@ -234,7 +234,7 @@ fn event(distinct_id: &str, name: &str, properties: Value) -> Value {
 }
 
 async fn send(target: &Target, batch: Vec<Value>) -> Result<(), String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::utils::tls::install_crypto_provider();
     let client = reqwest::Client::builder().timeout(SEND_TIMEOUT).build().map_err(|e| e.to_string())?;
     let body = json!({ "api_key": target.key, "batch": batch });
     let response = client

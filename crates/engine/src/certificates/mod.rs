@@ -38,7 +38,7 @@ mod tests {
     fn handshake(server: Arc<rustls::ServerConfig>, ca_der: &[u8], name: &str) -> bool {
         let mut roots = RootCertStore::empty();
         roots.add(ca_der.to_vec().into()).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::utils::tls::crypto_provider());
         let client = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()

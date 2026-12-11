@@ -132,7 +132,7 @@ pub(crate) fn shell_command(command: &str) -> CommandWrap {
         let mut cmd = tokio::process::Command::new(shell);
         cmd.raw_arg("/d /s /c").raw_arg(format!("\"{command}\""));
         let mut wrapped = CommandWrap::from(cmd);
-        wrapped.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject).wrap(KillOnDrop);
+        wrapped.wrap(CreationFlags(CREATE_NO_WINDOW.0)).wrap(JobObject).wrap(KillOnDrop);
         wrapped
     }
     #[cfg(not(windows))]

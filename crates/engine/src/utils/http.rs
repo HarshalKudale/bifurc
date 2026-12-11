@@ -73,7 +73,7 @@ pub fn client(options: ClientOptions) -> Result<Client, String> {
     if let Some(client) = clients.get(&options) {
         return Ok(client.clone());
     }
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::utils::tls::install_crypto_provider();
     let mut builder = Client::builder()
         .http1_only()
         .redirect(if options.max_redirects == 0 { Policy::none() } else { Policy::limited(options.max_redirects) })

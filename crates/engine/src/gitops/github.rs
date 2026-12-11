@@ -74,7 +74,7 @@ pub fn client_id() -> Option<String> {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::utils::tls::install_crypto_provider();
     reqwest::Client::builder().timeout(TIMEOUT).user_agent(USER_AGENT).build().map_err(|e| e.to_string())
 }
 
