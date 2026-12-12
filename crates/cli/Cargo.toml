@@ -15,6 +15,9 @@ bifurc-protocol = { path = "../protocol" }
 bifurc-client = { path = "../client" }
 base64 = "0.22"
 serde_json = { version = "1", features = ["preserve_order"] }
+jaq-core = "3.1.2"
+jaq-std = "3.0.4"
+jaq-json = { version = "2.0.3", features = ["serde"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

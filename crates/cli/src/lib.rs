@@ -28,6 +28,7 @@ pub mod flowsteps;
 pub mod format;
 pub mod guess;
 pub mod health;
+pub mod jq;
 pub use bifurc_protocol::analysis::{infer, shape};
 pub mod jwt;
 pub mod locate;
