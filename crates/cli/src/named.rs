@@ -143,15 +143,39 @@ pub fn cookies_set(ctx: &mut Context) -> Result<String> {
 /// The pairs an extraction found, and why the first path that found nothing did not.
 pub type Extracted = (Vec<(String, String)>, Option<String>);
 
+/// The value of the response header `name` (any case), or of the cookie `name` that a `Set-Cookie` sets.
+fn from_headers(headers: &[(String, String)], path: &str) -> Option<std::result::Result<Vec<Value>, String>> {
+    if let Some(wanted) = path.strip_prefix("header.") {
+        let hit = headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(wanted));
+        return Some(Ok(hit.map(|(_, value)| vec![json!(value)]).unwrap_or_default()));
+    }
+    let wanted = path.strip_prefix("cookie.")?;
+    let hit = headers.iter().filter(|(key, _)| key.eq_ignore_ascii_case("set-cookie")).find_map(|(_, value)| {
+        let pair = value.split(';').next()?;
+        let (name, value) = pair.split_once('=')?;
+        (name.trim() == wanted).then(|| value.trim().trim_matches('"').to_string())
+    });
+    Some(Ok(hit.map(|value| vec![json!(value)]).unwrap_or_default()))
+}
+
 /// What `--extract name=<path>` options (`specs`) take from a response: the pairs found, and why the first
-/// one that found nothing did not. A path is evaluated against the JSON body, or is `status`.
-pub fn evaluate(specs: &[String], status: u16, body: Option<&Value>) -> Result<Extracted> {
+/// one that found nothing did not. A path is evaluated against the JSON body, or is `status`,
+/// `header.<name>` (a response header) or `cookie.<name>` (a cookie the response sets), which is where CSRF
+/// tokens usually come from.
+pub fn evaluate(
+    specs: &[String],
+    status: u16,
+    headers: &[(String, String)],
+    body: Option<&Value>,
+) -> Result<Extracted> {
     let mut found = Vec::new();
     let mut failure = None;
     for spec in specs {
         let (name, path) = select::parse_pair(spec, "--extract").map_err(CliError::usage)?;
         let value = if path == "status" {
             Ok(vec![json!(status)])
+        } else if let Some(value) = from_headers(headers, &path) {
+            value
         } else {
             match body {
                 Some(body) => select::select(body, &path),

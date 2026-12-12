@@ -303,7 +303,8 @@ pub fn present(ctx: &mut Context, response: &Response) -> Result<String> {
         checks.push((expect, result));
     }
 
-    let (extracted, extract_failure) = crate::named::evaluate(args.flags("extract"), response.status, parsed.as_ref())?;
+    let (extracted, extract_failure) =
+        crate::named::evaluate(args.flags("extract"), response.status, &response.headers, parsed.as_ref())?;
     if !extracted.is_empty() {
         crate::named::store(ctx, &extracted)?;
     }
