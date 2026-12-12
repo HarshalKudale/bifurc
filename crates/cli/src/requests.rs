@@ -494,13 +494,46 @@ fn row_label(row: &Map<String, Value>) -> String {
 
 /// `requests send <saved> --each …`: one send per row, each with that row's variables over `--var`, and one
 /// line (or block) per send prefixed by the row. Every row is sent; the exit code is 1 if any failed.
+/// The most pages `--pages` follows, so a list whose next page never runs out still ends.
+const MAX_PAGES: usize = 100;
+
+/// `--pages page=.nextPage`: the variable a send's page goes in, and where each answer names the next page
+/// (`.nextPage` when only the variable is given).
+fn pages_of(args: &ParsedArgs) -> Result<(String, String)> {
+    let given = args.flag("pages").unwrap_or_default();
+    let (variable, next) = match given.split_once('=') {
+        Some((variable, next)) => (variable.trim(), next.trim()),
+        None => (given.trim(), ".nextPage"),
+    };
+    if variable.is_empty() || !variable.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || next.is_empty() {
+        return Err(CliError::usage(format!(
+            "--pages takes the page variable and where the answer names the next page, e.g. --pages page=.nextPage, not \"{given}\""
+        )));
+    }
+    crate::select::select(&json!({}), next)
+        .map_err(|error| CliError::usage(format!("--pages: {next} is not a path or jq filter ({error})")))?;
+    Ok((variable.to_string(), next.to_string()))
+}
+
+/// The next page an answer names at `next`, as the text a variable holds; `None` at the last page.
+fn next_page(response: &Response, next: &str) -> Option<String> {
+    let body: Value = serde_json::from_slice(&response.body).ok()?;
+    match crate::select::select(&body, next).ok()?.into_iter().next()? {
+        Value::Null | Value::Bool(false) => None,
+        Value::String(text) if text.is_empty() => None,
+        Value::String(text) => Some(text),
+        other => Some(other.to_string()),
+    }
+}
+
 fn send_each(
     ctx: &mut Context,
     ty: &RequestType,
     command: &str,
     workspace: &str,
     entity: &Value,
-    rows: Vec<Map<String, Value>>,
+    mut rows: Vec<Map<String, Value>>,
+    pages: Option<(String, String)>,
 ) -> Result<String> {
     if ctx.args.has("raw") {
         return Err(CliError::usage("--raw prints one body; with --each use --body or --select"));
@@ -509,26 +542,43 @@ fn send_each(
         && !out.contains("{{")
     {
         return Err(CliError::usage(format!(
-            "--out with --each would write every body to {out}; name the file by a variable, e.g. page{{{{page}}}}.json"
+            "--out with --each or --pages would write every body to {out}; name the file by a variable, e.g. page{{{{page}}}}.json"
         )));
     }
     let mut lines = Vec::new();
     let mut jsons = Vec::new();
     let mut failed = 0;
     let mut error_statuses: Vec<u16> = Vec::new();
-    for row in &rows {
-        let label = row_label(row);
+    let mut index = 0;
+    let mut last_page_named: Option<String> = None;
+    while index < rows.len() {
+        let row = rows[index].clone();
+        index += 1;
+        let label = row_label(&row);
         ctx.batch_vars = row.clone();
         let mut payload = json!({ "workspaceId": workspace, "id": id_of(entity) });
+        let mut next: Option<String> = None;
         let outcome = add_overrides(ctx, ty, workspace, Some(entity), &mut payload)
             .and_then(|()| ctx.request(command, payload))
             .and_then(|response| {
                 let response = response_of(ty, &response);
                 if response.status >= 400 {
                     error_statuses.push(response.status);
+                } else if let Some((_, path)) = &pages {
+                    next = next_page(&response, path);
                 }
                 present(ctx, &response)
             });
+        if let (Some((variable, _)), Some(page)) = (&pages, next) {
+            let seen = rows.iter().any(|row| row.get(variable) == Some(&json!(page)));
+            if !seen && rows.len() < MAX_PAGES {
+                let mut row = Map::new();
+                row.insert(variable.clone(), json!(page));
+                rows.push(row);
+            } else {
+                last_page_named = Some(page);
+            }
+        }
         let (ok, text) = match outcome {
             Ok(text) => (true, text),
             Err(CliError::Failed(text)) => (false, text),
@@ -553,8 +603,12 @@ fn send_each(
     let out = if ctx.json {
         serde_json::to_string_pretty(&jsons).unwrap_or_default()
     } else {
-        if rows.len() > 1 {
-            let mut summary = format!("{} sent, {} failed", rows.len(), failed);
+        if let Some(page) = &last_page_named {
+            lines.push(format!("stopped: page {page} was already sent, or {MAX_PAGES} pages were"));
+        }
+        if rows.len() > 1 || pages.is_some() {
+            let what = if pages.is_some() { "pages" } else { "sent" };
+            let mut summary = format!("{} {what}, {} failed", rows.len(), failed);
             if !error_statuses.is_empty() {
                 let statuses: Vec<String> = error_statuses.iter().map(u16::to_string).collect();
                 summary.push_str(&format!(", {} answered {}", error_statuses.len(), statuses.join(" ")));
@@ -590,7 +644,7 @@ const SEND_OPTIONS: [&str; 7] = ["wait", "event", "ack", "tool", "prompt", "reso
 
 /// The options that lay values over a request that answers once: `--var` and `--env` for any such send, `--patch`
 /// for a saved one, and `--fresh-session` (a throwaway jar) for a rest one.
-const OVERRIDE_OPTIONS: [&str; 5] = ["var", "env", "patch", "fresh-session", "each"];
+const OVERRIDE_OPTIONS: [&str; 6] = ["var", "env", "patch", "fresh-session", "each", "pages"];
 
 /// The field of a saved request `--data` and `--patch` act on: its body, a GraphQL request's variables.
 fn body_field(ty: &RequestType) -> &'static str {
@@ -808,10 +862,25 @@ fn describe(ty: &RequestType, entity: &Value, folder: &str) -> String {
     let headers = entity.get(ty.headers_key).and_then(Value::as_object);
     let names: Vec<&str> = headers.map(|h| h.keys().map(String::as_str).collect()).unwrap_or_default();
     if !names.is_empty() {
-        lines.push(format!("headers  {}", names.join(", ")));
+        // Values written as variables are shown, so a reader sees which {{name}} a header needs; a literal secret stays
+        // masked.
+        let shown: Vec<String> = headers
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| {
+                let value = js_template(Some(value));
+                let value = if value.contains("{{") { value } else { mask_header(name, &value) };
+                format!("{name}: {value}")
+            })
+            .collect();
+        let line = format!("headers  {}", shown.join(" · "));
+        lines.push(if line.len() <= 200 { line } else { format!("headers  {}", names.join(", ")) });
     }
     let body = text(entity, body_field(ty));
-    if !body.is_empty() && !matches!(body.trim(), "{}" | "null") {
+    let one_line = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !one_line.is_empty() && !matches!(one_line.as_str(), "{}" | "null") && one_line.len() <= 240 {
+        lines.push(format!("body     {one_line}"));
+    } else if !body.is_empty() && !matches!(body.trim(), "{}" | "null") {
         let content_type = headers
             .and_then(|h| h.iter().find(|(name, _)| name.eq_ignore_ascii_case("content-type")))
             .map(|(_, value)| js_template(Some(value)))
@@ -828,6 +897,61 @@ fn describe(ty: &RequestType, entity: &Value, folder: &str) -> String {
         lines.push(format!("scripts  {}", scripts.join(", ")));
     }
     lines.join("\n")
+}
+
+/// The `{{name}}`s a saved request uses (in its URL, headers and body), first use first; generators and vault
+/// references are not names.
+fn variables_used(ty: &RequestType, entity: &Value) -> Vec<String> {
+    let mut texts = vec![text(entity, ty.url_key)];
+    for value in entity.get(ty.headers_key).and_then(Value::as_object).into_iter().flatten().map(|(_, v)| v) {
+        texts.push(js_template(Some(value)));
+    }
+    texts.push(text(entity, body_field(ty)));
+    let mut names: Vec<String> = Vec::new();
+    for text in texts {
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find("{{") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("}}") else { break };
+            let name = after[..end].trim();
+            if !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !names.iter().any(|n| n == name)
+            {
+                names.push(name.to_string());
+            }
+            rest = &after[end + 2..];
+        }
+    }
+    names
+}
+
+/// `requests show`'s last line for a request that answers once: the send to type, with a `--var` for each variable
+/// the current environment and session leave unset. `None` when the engine cannot tell.
+fn send_line(ctx: &mut Context, workspace: &str, ty: &RequestType, entity: &Value) -> Option<String> {
+    ty.send?;
+    let names = variables_used(ty, entity);
+    let mut command = format!("send     bifurc requests send {}", quote(&text(entity, "name")));
+    if !names.is_empty() {
+        let probe: String = names.iter().map(|name| format!("{{{{{name}}}}}\n")).collect();
+        let answer = ctx.request("env.resolveText", json!({ "workspaceId": workspace, "text": probe })).ok()?;
+        let resolved = answer.get("text").and_then(Value::as_str).unwrap_or(&probe).to_string();
+        let unset: Vec<&String> = names
+            .iter()
+            .zip(resolved.lines())
+            .filter(|(name, line)| line.trim() == format!("{{{{{name}}}}}"))
+            .map(|(n, _)| n)
+            .collect();
+        for name in &unset {
+            command.push_str(&format!(" --var {name}=…"));
+        }
+        let set: Vec<&String> = names.iter().filter(|name| !unset.contains(name)).collect();
+        if !set.is_empty() {
+            let set: Vec<String> = set.iter().map(|name| format!("{{{{{name}}}}}")).collect();
+            command.push_str(&format!("   ({} from the environment; --env to pick one)", set.join(" ")));
+        }
+    }
+    Some(command)
 }
 
 /// `requests show --curl`: a REST request as a curl command, its variables resolved by the engine and its
@@ -931,7 +1055,12 @@ pub fn requests(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                 return Ok(json(&entity));
             }
             let folders = folder_paths(ctx, "requestFolders")?;
-            Ok(describe(ty, &entity, folders.get(&text(&entity, "folderId")).map_or("", String::as_str)))
+            let mut out = describe(ty, &entity, folders.get(&text(&entity, "folderId")).map_or("", String::as_str));
+            if let Some(line) = send_line(ctx, &workspace, ty, &entity) {
+                out.push('\n');
+                out.push_str(&line);
+            }
+            Ok(out)
         }
         "create" | "add" => {
             describing.push("curl");
@@ -1025,9 +1154,25 @@ pub fn requests(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                     refuse_overrides(ty, args)?;
                     let id = id_of(&entity);
                     match ty.send {
+                        Some(_) if args.has("each") && args.has("pages") => Err(CliError::usage(
+                            "--each and --pages each repeat the send; give one (--pages follows one list from its first page)",
+                        )),
                         Some(command) if args.has("each") => {
                             let rows = batch_rows(args.flags("each"))?;
-                            send_each(ctx, ty, command, &workspace, &entity, rows)
+                            send_each(ctx, ty, command, &workspace, &entity, rows, None)
+                        }
+                        Some(command) if args.has("pages") => {
+                            let (variable, next) = pages_of(args)?;
+                            let first = args
+                                .flags("var")
+                                .iter()
+                                .rev()
+                                .find_map(|pair| pair.strip_prefix(&format!("{variable}=")))
+                                .unwrap_or("1")
+                                .to_string();
+                            let mut row = Map::new();
+                            row.insert(variable.clone(), json!(first));
+                            send_each(ctx, ty, command, &workspace, &entity, vec![row], Some((variable, next)))
                         }
                         Some(command) => {
                             let mut payload = json!({ "workspaceId": workspace, "id": id });
@@ -1056,9 +1201,9 @@ pub fn requests(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                         )));
                     }
                     refuse_overrides(ty, args)?;
-                    if args.has("each") {
+                    if args.has("each") || args.has("pages") {
                         return Err(CliError::usage(
-                            "--each sends a saved request once per row; save it first (--save)",
+                            "--each and --pages repeat a saved request; save it first (--save)",
                         ));
                     }
                     if args.has("patch") {
@@ -1329,9 +1474,10 @@ mod tests {
             show_of("get orders", &[]).0.unwrap(),
             "GET {{baseUrl}}/orders.json\n\
              rest · orders/ · id mvbzxzympjvgk\n\
-             headers  Authorization, Content-Type\n\
-             body     29B json\n\
-             scripts  pre, test"
+             headers  Authorization: ••••(13) · Content-Type: application/json\n\
+             body     {\"a\":1,\"b\":\"two\",\"c\":[1,2,3]}\n\
+             scripts  pre, test\n\
+             send     bifurc requests send 'Get orders'   ({{baseUrl}} from the environment; --env to pick one)"
         );
         let argv = ["requests", "show", "Feed"];
         let (out, _) = run(&argv, saved_requests(), |c| requests(c, sub(&argv)));
@@ -1646,6 +1792,39 @@ mod tests {
         assert!(text.ends_with("2 sent, 2 failed, 2 answered 500 500"), "{text}");
         assert!(text.starts_with("title=A priority=high  500"), "{text}");
         assert_eq!(payloads(&calls, "request.send")[1]["variables"], json!({"title": "B, C", "priority": "1"}));
+    }
+
+    #[test]
+    fn pages_follows_the_next_page_the_answer_names_until_there_is_none_or_it_repeats() {
+        let argv = ["requests", "send", "r1", "--pages", "page", "--select", ".nextPage"];
+        let mut answers = saved_requests();
+        answers.push((
+            "request.send",
+            Ok(json!({"status": 200, "durationMs": 1, "headers": {}, "body": "eyJuZXh0UGFnZSI6Mn0="})),
+        ));
+        let (out, calls) = run(&argv, answers, |c| requests(c, sub(&argv)));
+        let out = out.unwrap();
+        // The second answer names page 2 again: it is not sent twice.
+        assert!(out.starts_with("page=1  2\npage=2  2\nstopped: page 2 was already sent"), "{out}");
+        assert!(out.ends_with("2 pages, 0 failed"), "{out}");
+        let sent = payloads(&calls, "request.send");
+        assert_eq!(sent.iter().map(|p| p["variables"]["page"].clone()).collect::<Vec<_>>(), [json!("1"), json!("2")]);
+
+        let argv = ["requests", "send", "r1", "--pages", "p=.nextPage", "--var", "p=5"];
+        let mut answers = saved_requests();
+        answers.push((
+            "request.send",
+            Ok(json!({"status": 200, "durationMs": 1, "headers": {}, "body": "eyJuZXh0UGFnZSI6bnVsbH0="})),
+        ));
+        let (out, calls) = run(&argv, answers, |c| requests(c, sub(&argv)));
+        assert!(out.unwrap().ends_with("1 pages, 0 failed"));
+        assert_eq!(payloads(&calls, "request.send")[0]["variables"]["p"], "5");
+
+        for bad in [["--pages", "=.x"], ["--each", "a=1"]] {
+            let argv = [&["requests", "send", "r1", "--pages", "page"][..], &bad[..]].concat();
+            let (out, _) = run(&argv, saved_requests(), |c| requests(c, sub(&argv)));
+            assert_eq!(out.unwrap_err().code(), 2, "{bad:?}");
+        }
     }
 
     #[test]

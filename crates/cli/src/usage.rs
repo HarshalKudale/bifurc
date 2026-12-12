@@ -6,11 +6,10 @@ use crate::direct;
 pub const OVERVIEW: &str =
     "bifurc: curl for agents. Call an API with curl's own arguments; bifurc keeps cookies (per host:port) and
 values between calls, prints one line per response, and --save names a call for a later session to repeat.
-This page covers most work; to find one more option: bifurc help <word> (e.g. help csrf).
+This page covers most work; one more option: bifurc help <word> (help csrf), bifurc <group> <verb> --help.
 
-Set up once per server (saved calls use {{baseUrl}}; --env picks the server)
-  bifurc env create dev && bifurc env set dev baseUrl=http://127.0.0.1:8080 email=a@b.co password=pw
-  bifurc env use dev   (passwords and tokens stay in env set, masked in output; no vault needed)
+Set up once per server (saved calls use {{baseUrl}}; --env picks it; passwords stay in env, masked)
+  bifurc env create dev && bifurc env set dev baseUrl=http://127.0.0.1:8080 email=a@b.co password=pw && bifurc env use dev
 
 Call
   bifurc curl -X POST {{baseUrl}}/api/login -H 'Content-Type: application/json'
@@ -21,13 +20,14 @@ Call
   keeps a value as {{name}} (--save: every send, per env); --session alice: her own jar, values.
 
 Repeat (a later session starts here)
-  bifurc status    (one call: environments, base URLs, logins, saved requests, mock servers)
-  bifurc requests send Add --env staging --var name=x --body ; bifurc env auth dev --login Login (on 401/403)
-  bifurc requests send Add --each name=a,b,c   (a send, a line per value; or a JSON array of rows)
+  bifurc status    (environments, base URLs, logins, saved requests, mock servers); requests show Add: what
+    it sends and the line to send it. bifurc env auth dev --login Login after a 401/403
+  bifurc requests send Add --env staging --var name=x --body · --each name=a,b,c · --pages page (to the end)
 
 Stub an API the app needs
   bifurc mocks create '/api/items/:id' --method GET -d '{\"id\":\"{{path.id}}\"}' --name Item
   bifurc mocks serve --port 4010 --detach    (curl 127.0.0.1:4010/api/items/42 answers {\"id\":\"42\"})
+  bifurc mocks update Item -d '{\"id\":\"{{path.id}}\",\"n\":1}'   (changes only what is given; mocks list)
 
 Groups (help <group>): requests env mocks session cookies vars capture flows runner contract changes
   wait status agent setup workspaces mappings rules folders health services logs port mail webhooks faults
@@ -327,6 +327,8 @@ A request is named by its id, its name, a unique start of its name (get -> Get o
   --var KEY=VALUE                        Send with this variable ({{KEY}}) over the environment's; repeatable
   --each <rows>                          Send a saved request once per row, a line each: key=v1,v2,… or a JSON
                                          array of variable objects or @file (--out page{{page}}.json per row)
+  --pages page[=.nextPage]               Send a saved list request page after page: {{page}} starts at its --var
+                                         (or 1) and takes the next page the answer names until there is none
   --env <id|name>                        Send with this environment instead of the selected one
   --data <text|@file>                    On a saved send: replaces its body (graphql: variables)
   --patch '<path>=<value>'               On a saved send: sets a field of its JSON body, e.g. '.qty=2'; repeatable
@@ -1070,6 +1072,55 @@ pub fn group_usage(group: &str) -> Option<String> {
 /// [`group_usage`] with each of the table's verbs in full: its details and every argument.
 pub fn group_usage_long(group: &str) -> Option<String> {
     group_usage_of(group, true)
+}
+
+/// `bifurc mocks update --help`, `bifurc help mocks update`: the rows of that one verb, in full, instead of the
+/// whole group. `None` when the group has no such verb.
+pub fn verb_usage(group: &str, verb: &str) -> Option<String> {
+    let long = group_usage_long(group)?;
+    let verb = verb.to_lowercase();
+    let mut rows: Vec<&str> = Vec::new();
+    let mut taking = false;
+    let mut paragraph = false;
+    let mut previous_was_text = false;
+    for line in long.lines() {
+        let indent = line.len() - line.trim_start().len();
+        if line.trim().is_empty() {
+            taking = false;
+            previous_was_text = false;
+            if !rows.is_empty() && !paragraph {
+                rows.push("");
+            }
+            paragraph = false;
+            continue;
+        }
+        let names_verb =
+            || line.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.eq_ignore_ascii_case(&verb));
+        if indent == 2 {
+            let first = line.split_whitespace().next().unwrap_or_default();
+            // `--var` and its like under a verb's rows are that verb's options.
+            taking = first.split('|').any(|word| word.eq_ignore_ascii_case(&verb))
+                || (taking && first.starts_with('-'))
+                || (paragraph && first.starts_with('-'));
+        } else if indent == 0 {
+            // A note that names the verb ("Output of send …") is about it, with the options under it.
+            paragraph = !rows.is_empty() && (names_verb() || (paragraph && previous_was_text));
+            taking = paragraph;
+        }
+        previous_was_text = indent == 0;
+        if taking {
+            rows.push(line);
+        }
+    }
+    while rows.last().is_some_and(|row| row.is_empty()) {
+        rows.pop();
+    }
+    rows.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    if rows.is_empty() {
+        return None;
+    }
+    let group = canonical_group(group);
+    Some(format!("Usage: bifurc {group} {verb} …\n\n{}\n\n(the whole group: bifurc {group} --help)", rows.join("\n")))
 }
 
 fn group_usage_of(group: &str, long: bool) -> Option<String> {
