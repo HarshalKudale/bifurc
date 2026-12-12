@@ -9,9 +9,16 @@ use jaq_core::{
 use jaq_json::Val;
 use serde_json::Value;
 
+/// jq's `@csv` and `@tsv`, which jaq leaves out.
+const FORMATS: &str = r#"
+def @csv: map(if type == "string" then "\"" + (split("\"") | join("\"\"")) + "\"" elif . == null then "" else tojson end) | join(",");
+def @tsv: map(if type == "string" then split("\\") | join("\\\\") | split("\t") | join("\\t") | split("\n") | join("\\n") | split("\r") | join("\\r") elif . == null then "" else tojson end) | join("\t");
+"#;
+
 /// Every output of the jq `filter` run on `value`.
 pub fn run(value: &Value, filter: &str) -> Result<Vec<Value>, String> {
-    let defs = jaq_core::defs().chain(jaq_std::defs()).chain(jaq_json::defs());
+    let formats = jaq_core::load::parse(FORMATS, |p| p.defs()).expect("the @csv and @tsv definitions parse");
+    let defs = jaq_core::defs().chain(jaq_std::defs()).chain(jaq_json::defs()).chain(formats);
     let funs = jaq_core::funs().chain(jaq_std::funs()).chain(jaq_json::funs());
     let loader = Loader::new(defs);
     let arena = Arena::default();
@@ -45,6 +52,10 @@ mod tests {
         assert_eq!(run(&body, r#".items | map(.id) | add"#).unwrap(), [json!(6)]);
         assert_eq!(run(&body, r#".items[] | select(.id > 1) | .status"#).unwrap(), [json!("done"), json!("open")]);
         assert!(run(&body, ".items[").unwrap_err().contains("not a jq filter"));
+        assert_eq!(run(&body, r#"[.items[0].id, .items[0].status] | @tsv"#).unwrap(), [json!("1\topen")]);
+        assert_eq!(run(&json!(["a\tb", null, "say \"hi\""]), "@tsv").unwrap(), [json!("a\\tb\t\tsay \"hi\"")]);
+        assert_eq!(run(&json!(["say \"hi\"", 2, null]), "@csv").unwrap(), [json!("\"say \"\"hi\"\"\",2,")]);
+        assert_eq!(run(&body, ".items[0] | @json").unwrap(), [json!(r#"{"id":1,"status":"open"}"#)]);
         assert!(run(&body, "nosuchfn").unwrap_err().contains("not a jq filter"));
     }
 }
