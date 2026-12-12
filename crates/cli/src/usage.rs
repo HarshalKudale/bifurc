@@ -277,11 +277,12 @@ A mock created here is the whole response: nothing is asked of the real server.
   hits <mock> [--last 5]                 Captured requests this call's mocks answered: did the app hit the mock?
   serve [--port 4010] [--host 127.0.0.1] [--fallthrough <base-url>] [--detach] [--quiet]
                                          The enabled mocks over plain HTTP on a local port (no proxy or
-                                         certificate). --detach keeps it running under the engine; without it,
-                                         it blocks and prints a line per request. The host of a pattern is
-                                         ignored (/orders matches http://api.localhost/orders). No match: 404
-                                         naming the closest mocks, or --fallthrough forwards upstream (a partial
-                                         mock then answers only its mocked parts)
+                                         certificate). --detach keeps it running under the engine, also after a
+                                         restart, until `serve --stop`; without it, it blocks and prints a line
+                                         per request. The host of a pattern is ignored (/orders matches
+                                         http://api.localhost/orders). No match: 404 naming the closest mocks,
+                                         or --fallthrough forwards upstream (a partial mock then answers only
+                                         its mocked parts)
   serve --stop [--port N] | --status      Stop the mock server(s) / list the running ones
 
 --method takes * for any method.
@@ -616,14 +617,16 @@ The cookies the workspace's requests were given and send back. Values print mask
   list [--domain <d>] [--reveal]         One line per cookie; --reveal shows values on a terminal
   set <domain|url> <name>=<value>        Seed a cookie (host-only, path /), e.g. a feature flag
   clear [--domain <d>]                   Forget all cookies, or one domain's
-  configure --clear true|false           Forget cookies when the engine restarts";
+  configure --clear true|false           Forget cookies when the engine restarts (the default), or keep them,
+                                         and the sessions' jars and variables, through a restart";
 
 const SESSION: &str = "Usage: bifurc session [show | reset]
 
 A named session (--session <name> or BIFURC_SESSION) keeps its own cookie jar, runtime variables and, with
 `env use`, its own environment, so two agents (or an agent and you) never clash. Saved requests, mocks, flows
 and environments stay shared. Without a name you are the default session: the app's jar and selected
-environment. The jar and the variables live as long as the engine and are never written to disk.
+environment. The jar and the variables live as long as the engine, or across restarts after
+`bifurc cookies configure --clear false`.
 
   show                                   `session frontend · 2 variables · env dev · cookies 1 domain`
   reset                                  Empty the session's jar and variables and forget its environment

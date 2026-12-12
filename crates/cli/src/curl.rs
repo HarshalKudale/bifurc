@@ -190,12 +190,16 @@ impl Curl {
 
 /// Where `curl` stands in a command line: the first word that is not a global option.
 pub fn at(argv: &[String]) -> Option<usize> {
+    // Our options may come first, as on every other command: `bifurc --session alice curl …`.
     let mut i = 0;
     while i < argv.len() {
-        match argv[i].as_str() {
-            "--no-start" => i += 1,
-            "--data-dir" | "--workspace" | "-w" => i += 2,
-            a if a.starts_with("--data-dir=") || a.starts_with("--workspace=") => i += 1,
+        let word = argv[i].as_str();
+        let long = word.strip_prefix("--").map(|long| long.split_once('=').map_or((long, false), |(n, _)| (n, true)));
+        match long {
+            _ if word == "-w" => i += 2,
+            Some((name, false)) if OURS_VALUE.contains(&name) => i += 2,
+            Some((name, true)) if OURS_VALUE.contains(&name) => i += 1,
+            Some((name, false)) if OURS_SWITCH.contains(&name) || name == "json" => i += 1,
             _ => break,
         }
     }
@@ -261,8 +265,13 @@ pub fn split(argv: &[String]) -> Result<(ParsedArgs, Curl)> {
     let mut items = argv.to_vec();
     items.remove(at);
     // Before `curl`, `-w` is ours (--workspace); after it, it is curl's --write-out, which is not supported.
-    for word in items[..at].iter_mut().filter(|word| *word == "-w") {
-        *word = "--workspace".to_string();
+    for word in items[..at].iter_mut() {
+        match word.as_str() {
+            "-w" => *word = "--workspace".to_string(),
+            // Before `curl`, `--json` is bifurc's JSON output; after it, curl's `--json <data>`.
+            "--json" => *word = "--bifurc-json".to_string(),
+            _ => {}
+        }
     }
     // `bifurc curl "curl -X POST …"`, and what the MCP tool sends after a `--`: the whole command is one word.
     let first = items.iter().position(|a| a == "--").map_or(at, |dashes| {
@@ -742,6 +751,20 @@ mod tests {
             assert_eq!(call.tokens, ["https://h/u"]);
             assert!(args.has("json"));
         }
+    }
+
+    #[test]
+    fn our_options_may_come_before_curl() {
+        let argv: Vec<String> =
+            ["--session", "alice", "--json", "--env=staging", "curl", "--json", "{}", "https://h/u"]
+                .map(String::from)
+                .into();
+        assert_eq!(at(&argv), Some(4));
+        let (args, call) = split(&argv).unwrap();
+        assert_eq!((args.flag("session"), args.flag("env")), (Some("alice"), Some("staging")));
+        assert!(args.has("json"));
+        assert_eq!(call.tokens, ["--json", "{}", "https://h/u"]);
+        assert_eq!(at(&["--session".to_string(), "alice".to_string(), "env".to_string()]), None);
     }
 
     #[test]
