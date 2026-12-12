@@ -172,15 +172,28 @@ async fn run_login(ws_id: &str, login: &Value, ctx: &CommandContext) -> std::res
     }
 }
 
-/// A 401 under an environment with `auth.retryOn401`: run its login once, then send again once.
+/// The statuses that mean "log in again": `auth.retryOn` when the environment lists them, else 401 and 403 (a
+/// stale CSRF token or session often answers 403).
+fn retry_statuses(auth: &Value) -> Vec<i64> {
+    match auth.get("retryOn").and_then(Value::as_array) {
+        Some(listed) => listed.iter().filter_map(Value::as_i64).collect(),
+        None => vec![401, 403],
+    }
+}
+
+/// A 401 or 403 (or a status in `auth.retryOn`) under an environment with `auth.retryOn401`: run its login
+/// once, then send again once.
 async fn reauthenticate(params: &Value, ctx: &CommandContext, first: Value) -> Result<Value> {
-    if first["status"] != 401 {
+    if !matches!(first["status"].as_i64(), Some(400..=499)) {
         return Ok(first);
     }
     let ws_id = str_of(params, "workspaceId");
     let Some(auth) = crate::env::selected_environment(ws_id).and_then(|env| env.get("auth").cloned()) else {
         return Ok(first);
     };
+    if !first["status"].as_i64().is_some_and(|status| retry_statuses(&auth).contains(&status)) {
+        return Ok(first);
+    }
     let login = &auth["login"];
     // The login request itself is never retried through itself.
     if !is_truthy(&auth["retryOn401"]) || !login.is_object() || opt_str(params, "id") == opt_str(login, "id") {
@@ -569,6 +582,35 @@ mod tests {
             login_setup(&root, &base, &format!("{base}/set-cookie/sidA=ok"), "sidA", auth(true));
             let coded = send("coded").await.unwrap();
             assert_eq!((coded["status"].clone(), coded["reauthenticated"].clone()), (json!(200), json!(true)));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_403_logs_in_again_too_unless_retry_on_lists_other_statuses() {
+        let root = scratch_data_root();
+        let base = test_server::start(HashMap::new()).await;
+        let with_code = |auth: Value| {
+            login_setup(&root, &base, &format!("{base}/set-cookie/sidD=ok"), "sidD", auth.clone());
+            crate::workspace::fs::write_flat_entity(
+                root.ws_id,
+                "environments",
+                "e1",
+                &json!({ "id": "e1", "name": "e1", "createdAt": 0, "workspaceId": root.ws_id, "auth": auth,
+                         "variables": [{ "id": "b", "key": "base", "value": base }, { "id": "c", "key": "code", "value": "403" }] }),
+            )
+            .unwrap();
+        };
+        crate::cookies::private("login-403-test", async {
+            with_code(auth(true));
+            let coded = call("request.send", json!({ "workspaceId": "ws1", "id": "coded" })).await.unwrap();
+            assert_eq!((coded["status"].clone(), coded["reauthenticated"].clone()), (json!(200), json!(true)));
+
+            let mut only_401 = auth(true);
+            only_401["retryOn"] = json!([401]);
+            with_code(only_401);
+            let coded = call("request.send", json!({ "workspaceId": "ws1", "id": "coded" })).await.unwrap();
+            assert!(coded["status"] == 403 && coded.get("reauthenticated").is_none());
         })
         .await;
     }

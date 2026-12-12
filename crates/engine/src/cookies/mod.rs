@@ -6,6 +6,10 @@
 //!
 //! A jar lives as long as the engine. A workspace whose `clearCookiesOnRestart` is off also has its jar
 //! written beside `app.json` (never in the workspace's repository) and read back after a restart.
+//!
+//! Unlike a browser, the jar keeps a site's cookies apart by port when the address names one: two local
+//! servers (dev on :3000, staging on :3001) each keep their own login. An address on the scheme's own port
+//! (`https://x` and `https://x:443`) shares one jar.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -77,7 +81,39 @@ pub fn forget_all() {
 
 /// Empty the jar of the named session `name` in `ws_id`.
 pub fn reset_session(ws_id: &str, name: &str) {
-    JARS.lock().remove(&format!("{ws_id}#session:{name}"));
+    let key = format!("{ws_id}#session:{name}");
+    JARS.lock().retain(|held, _| held != &key && !held.starts_with(&format!("{key}@")));
+}
+
+/// What a jar's key adds for a site on its own port: `@3000`; nothing on the scheme's default port.
+fn port_suffix(url: Option<&Url>) -> String {
+    url.and_then(Url::port).map(|port| format!("@{port}")).unwrap_or_default()
+}
+
+/// The suffixes of the jars `ws_id`'s current session has: the plain one (`""`) and one per port, held in
+/// memory or kept in a file.
+fn suffixes(ws_id: &str) -> Vec<String> {
+    let base = jar_of(ws_id);
+    let mut found = vec![String::new()];
+    for key in JARS.lock().keys() {
+        if let Some(suffix) = key.strip_prefix(&base).filter(|s| s.starts_with('@')) {
+            found.push(suffix.to_string());
+        }
+    }
+    if !is_private(&base) && !clears_on_restart(ws_id) {
+        let dir = data_dir().join("cookies");
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(suffix) =
+                name.strip_suffix(".json").and_then(|n| n.strip_prefix(ws_id)).filter(|s| s.starts_with('@'))
+            {
+                found.push(suffix.to_string());
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// How many domains the current jar holds cookies for.
@@ -89,8 +125,8 @@ fn is_private(jar: &str) -> bool {
     jar.contains('#')
 }
 
-fn jar_file(ws_id: &str) -> PathBuf {
-    data_dir().join("cookies").join(format!("{ws_id}.json"))
+fn jar_file(ws_id: &str, suffix: &str) -> PathBuf {
+    data_dir().join("cookies").join(format!("{ws_id}{suffix}.json"))
 }
 
 fn clears_on_restart(ws_id: &str) -> bool {
@@ -101,31 +137,39 @@ fn clears_on_restart(ws_id: &str) -> bool {
         .unwrap_or(true)
 }
 
-/// The workspace's jar, read from its file the first time it is asked for when the workspace keeps cookies.
-fn with_jar<T>(ws_id: &str, work: impl FnOnce(&mut CookieStore) -> T) -> T {
-    let key = jar_of(ws_id);
+/// The jar for addresses of `url`'s port (see [`port_suffix`]), read from its file the first time it is asked
+/// for when the workspace keeps cookies.
+fn with_jar<T>(ws_id: &str, url: Option<&Url>, work: impl FnOnce(&mut CookieStore) -> T) -> T {
+    with_jar_suffix(ws_id, &port_suffix(url), work)
+}
+
+fn with_jar_suffix<T>(ws_id: &str, suffix: &str, work: impl FnOnce(&mut CookieStore) -> T) -> T {
+    let base = jar_of(ws_id);
+    let key = format!("{base}{suffix}");
     let mut jars = JARS.lock();
-    let jar = jars.entry(key.clone()).or_insert_with(|| {
-        if is_private(&key) || clears_on_restart(ws_id) {
+    let jar = jars.entry(key).or_insert_with(|| {
+        if is_private(&base) || clears_on_restart(ws_id) {
             return CookieStore::default();
         }
-        std::fs::File::open(jar_file(ws_id))
+        std::fs::File::open(jar_file(ws_id, suffix))
             .ok()
             .and_then(|file| cookie_store::serde::json::load_all(std::io::BufReader::new(file)).ok())
             .unwrap_or_default()
     });
-    work(jar)
+    let out = work(jar);
+    save(ws_id, suffix, jar);
+    out
 }
 
 /// Write the jar when the workspace keeps cookies. Session cookies are kept too: the engine has no "browser
 /// closed" moment other than the restart the user chose to keep them through.
-fn save(ws_id: &str, jar: &CookieStore) {
+fn save(ws_id: &str, suffix: &str, jar: &CookieStore) {
     if is_private(&jar_of(ws_id)) || clears_on_restart(ws_id) {
         return;
     }
     let mut out = Vec::new();
     if cookie_store::serde::json::save_incl_expired_and_nonpersistent(jar, &mut out).is_ok() {
-        let file = jar_file(ws_id);
+        let file = jar_file(ws_id, suffix);
         let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
         let _ = std::fs::write(file, out);
     }
@@ -156,12 +200,11 @@ pub fn attach(url: &str, headers: &mut HeaderMap) {
     let Some(url) = request_url(url) else { return };
     let own = headers.get(COOKIE).and_then(|value| value.to_str().ok()).unwrap_or("").trim().to_string();
     let own_names: Vec<&str> = own.split(';').filter_map(|pair| pair.split('=').next()).map(str::trim).collect();
-    let mut pairs: Vec<String> = with_jar(&ws_id, |jar| {
-        jar.get_request_values(&url)
-            .filter(|(name, _)| !own_names.contains(name))
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect()
-    });
+    let mut pairs: Vec<String> = values_for(&ws_id, &url)
+        .into_iter()
+        .filter(|(name, _)| !own_names.contains(&name.as_str()))
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
     if pairs.is_empty() {
         return;
     }
@@ -182,12 +225,11 @@ pub fn collect(url: &str, headers: &HeaderMap) {
     }
     let Ok(ws_id) = WORKSPACE.try_with(String::clone) else { return };
     let Some(url) = request_url(url) else { return };
-    with_jar(&ws_id, |jar| {
+    with_jar(&ws_id, Some(&url), |jar| {
         for value in headers.get_all(SET_COOKIE) {
             // A cookie the jar refuses (another site's domain, a malformed one) is skipped, as a browser skips it.
             let _ = jar.parse(&String::from_utf8_lossy(value.as_bytes()), &url);
         }
-        save(&ws_id, jar);
     });
     changed(&ws_id);
 }
@@ -195,18 +237,33 @@ pub fn collect(url: &str, headers: &HeaderMap) {
 /// The jar's cookies for `url` by name: what a request's script reads as `bc.cookies`.
 pub fn for_url(ws_id: &str, url: &str) -> Value {
     let Some(url) = request_url(url) else { return json!({}) };
-    with_jar(ws_id, |jar| {
-        Value::Object(jar.get_request_values(&url).map(|(name, value)| (name.to_string(), json!(value))).collect())
-    })
+    Value::Object(values_for(ws_id, &url).into_iter().map(|(name, value)| (name, json!(value))).collect())
+}
+
+/// The cookies a request to `url` carries: its port's jar, then the plain jar's (a cookie seeded by domain, or
+/// set on the scheme's own port) for names the port's jar does not have.
+fn values_for(ws_id: &str, url: &Url) -> Vec<(String, String)> {
+    let read = |jar: &mut CookieStore| -> Vec<(String, String)> {
+        jar.get_request_values(url).map(|(name, value)| (name.to_string(), value.to_string())).collect()
+    };
+    let mut values = with_jar(ws_id, Some(url), read);
+    if url.port().is_some() {
+        for (name, value) in with_jar(ws_id, None, read) {
+            if !values.iter().any(|(held, _)| *held == name) {
+                values.push((name, value));
+            }
+        }
+    }
+    values
 }
 
 /// Carry out what a script did through `bc.cookies`: a list of `{ op: set|unset|clear, name?, value?, url? }`,
 /// each on the site of its own `url`, or else of `url`, the request's.
 pub fn apply(ws_id: &str, url: &str, ops: &Value) {
     let Some(ops) = ops.as_array().filter(|ops| !ops.is_empty()) else { return };
-    with_jar(ws_id, |jar| {
-        for op in ops {
-            let Some(url) = request_url(opt_str(op, "url").unwrap_or(url)) else { continue };
+    for op in ops {
+        let Some(url) = request_url(opt_str(op, "url").unwrap_or(url)) else { continue };
+        with_jar(ws_id, Some(&url), |jar| {
             let name = str_of(op, "name");
             match str_of(op, "op") {
                 // `Path=/`, so the cookie reaches the whole site and not only the addresses beside the request.
@@ -225,41 +282,45 @@ pub fn apply(ws_id: &str, url: &str, ops: &Value) {
                     }
                 }
             }
-        }
-        save(ws_id, jar);
-    });
+        });
+    }
     changed(ws_id);
 }
 
-/// Drop a deleted workspace's jar and its file.
+/// Drop a deleted workspace's jars and their files.
 pub fn forget(ws_id: &str) {
-    JARS.lock().remove(ws_id);
-    let _ = std::fs::remove_file(jar_file(ws_id));
+    for suffix in suffixes(ws_id) {
+        let _ = std::fs::remove_file(jar_file(ws_id, &suffix));
+    }
+    JARS.lock().retain(|key, _| key != ws_id && !key.starts_with(&format!("{ws_id}@")));
 }
 
 fn domain_of(cookie: &cookie_store::Cookie<'_>) -> String {
     cookie.domain.as_cow().map(|domain| domain.into_owned()).unwrap_or_default()
 }
 
-/// The live cookies grouped by domain, both in alphabetical order.
+/// The live cookies grouped by domain (`host:port` for a site on its own port), both in alphabetical order.
 fn list(ws_id: &str) -> Value {
     let mut domains: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    with_jar(ws_id, |jar| {
-        for cookie in jar.iter_unexpired() {
-            let expires = match cookie.expires {
-                CookieExpiration::AtUtc(at) => json!(at.unix_timestamp() * 1000),
-                CookieExpiration::SessionEnd => Value::Null,
-            };
-            domains.entry(domain_of(cookie)).or_default().push(json!({
-                "name": cookie.name(),
-                "value": cookie.value(),
-                "path": &*cookie.path,
-                "expires": expires,
-                "secure": cookie.secure().unwrap_or(false),
-                "httpOnly": cookie.http_only().unwrap_or(false),
-            }));
-        }
-    });
+    for suffix in suffixes(ws_id) {
+        let port = suffix.strip_prefix('@').map(|p| format!(":{p}")).unwrap_or_default();
+        with_jar_suffix(ws_id, &suffix, |jar| {
+            for cookie in jar.iter_unexpired() {
+                let expires = match cookie.expires {
+                    CookieExpiration::AtUtc(at) => json!(at.unix_timestamp() * 1000),
+                    CookieExpiration::SessionEnd => Value::Null,
+                };
+                domains.entry(format!("{}{port}", domain_of(cookie))).or_default().push(json!({
+                    "name": cookie.name(),
+                    "value": cookie.value(),
+                    "path": &*cookie.path,
+                    "expires": expires,
+                    "secure": cookie.secure().unwrap_or(false),
+                    "httpOnly": cookie.http_only().unwrap_or(false),
+                }));
+            }
+        });
+    }
     let domains: Vec<Value> = domains
         .into_iter()
         .map(|(domain, mut cookies)| {
@@ -273,11 +334,22 @@ fn list(ws_id: &str) -> Value {
 pub fn register(registry: &mut CommandRegistry) {
     registry.register_sync("cookies.list", |params, _| Ok(list(str_of(&params, "workspaceId"))));
 
-    // Without a `domain` the whole jar is emptied.
+    // Without a `domain` the whole jar is emptied; `host` clears that host on every port, `host:port` one port.
     registry.register_sync("cookies.clear", |params, _| {
         let ws_id = str_of(&params, "workspaceId");
-        with_jar(ws_id, |jar| {
-            match opt_str(&params, "domain") {
+        let (domain, port) = match opt_str(&params, "domain").map(|d| {
+            d.rsplit_once(':')
+                .filter(|(_, p)| p.parse::<u16>().is_ok())
+                .map_or((d, None), |(h, p)| (h, Some(format!("@{p}"))))
+        }) {
+            Some((d, p)) => (Some(d), p),
+            None => (None, None),
+        };
+        for suffix in suffixes(ws_id) {
+            if port.as_ref().is_some_and(|p| *p != suffix) {
+                continue;
+            }
+            with_jar_suffix(ws_id, &suffix, |jar| match domain {
                 Some(domain) => {
                     let doomed: Vec<(String, String)> = jar
                         .iter_any()
@@ -289,9 +361,8 @@ pub fn register(registry: &mut CommandRegistry) {
                     }
                 }
                 None => jar.clear(),
-            }
-            save(ws_id, jar);
-        });
+            });
+        }
         changed(ws_id);
         Ok(json!({ "ok": true }))
     });
@@ -319,10 +390,12 @@ pub fn register(registry: &mut CommandRegistry) {
             ws["clearCookiesOnRestart"] = json!(clear);
         }
         save_settings(&settings)?;
-        if clear {
-            let _ = std::fs::remove_file(jar_file(ws_id));
-        } else {
-            with_jar(ws_id, |jar| save(ws_id, jar));
+        for suffix in suffixes(ws_id) {
+            if clear {
+                let _ = std::fs::remove_file(jar_file(ws_id, &suffix));
+            } else {
+                with_jar_suffix(ws_id, &suffix, |_| ());
+            }
         }
         changed(ws_id);
         Ok(json!({ "ok": true }))
@@ -410,7 +483,7 @@ mod tests {
 
         let listed = call("cookies.list", json!({ "workspaceId": "ws1" })).await;
         assert_eq!(listed["clearOnRestart"], true);
-        assert_eq!(listed["domains"][0]["domain"], "127.0.0.1");
+        assert_eq!(listed["domains"][0]["domain"], format!("127.0.0.1:{}", base.rsplit(':').next().unwrap()));
         assert_eq!(listed["domains"][0]["cookies"][1]["name"], "sid");
         assert_eq!(listed["domains"][0]["cookies"][1]["expires"], Value::Null);
 
@@ -460,6 +533,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_servers_on_one_host_keep_their_own_logins() {
+        let _root = scratch_data_root();
+        forget("ws1");
+        scoped("ws1", async {
+            collect("http://127.0.0.1:3000/login", &response(&["sid=dev; Path=/"]));
+            collect("http://127.0.0.1:3001/login", &response(&["sid=staging; Path=/"]));
+            assert_eq!(sent("http://127.0.0.1:3000/api", None).as_deref(), Some("sid=dev"));
+            assert_eq!(sent("http://127.0.0.1:3001/api", None).as_deref(), Some("sid=staging"));
+            assert_eq!(sent("http://127.0.0.1/api", None), None);
+            // The scheme's own port is the plain address.
+            collect("https://a.test:443/", &response(&["k=1"]));
+            assert_eq!(sent("https://a.test/", None).as_deref(), Some("k=1"));
+        })
+        .await;
+        let listed = call("cookies.list", json!({ "workspaceId": "ws1" })).await;
+        let domains: Vec<&str> =
+            listed["domains"].as_array().unwrap().iter().map(|d| d["domain"].as_str().unwrap()).collect();
+        assert_eq!(domains, ["127.0.0.1:3000", "127.0.0.1:3001", "a.test"]);
+        call("cookies.clear", json!({ "workspaceId": "ws1", "domain": "127.0.0.1:3001" })).await;
+        let listed = call("cookies.list", json!({ "workspaceId": "ws1" })).await;
+        assert_eq!(listed["domains"].as_array().unwrap().len(), 2);
+        call("cookies.clear", json!({ "workspaceId": "ws1", "domain": "127.0.0.1" })).await;
+        let listed = call("cookies.list", json!({ "workspaceId": "ws1" })).await;
+        assert_eq!(listed["domains"][0]["domain"], "a.test");
+    }
+
+    #[tokio::test]
     async fn cookies_outlive_the_engine_only_when_the_workspace_keeps_them() {
         let _root = scratch_data_root();
         forget("ws1");
@@ -470,7 +570,7 @@ mod tests {
         };
 
         login().await;
-        assert!(!jar_file("ws1").exists());
+        assert!(!jar_file("ws1", "").exists());
         assert_eq!(after_restart().await, None);
 
         call("cookies.configure", json!({ "workspaceId": "ws1", "clearOnRestart": false })).await;
@@ -478,7 +578,7 @@ mod tests {
         assert_eq!(after_restart().await.as_deref(), Some("sid=abc"));
 
         call("cookies.configure", json!({ "workspaceId": "ws1", "clearOnRestart": true })).await;
-        assert!(!jar_file("ws1").exists());
+        assert!(!jar_file("ws1", "").exists());
         assert_eq!(after_restart().await, None);
     }
 }
