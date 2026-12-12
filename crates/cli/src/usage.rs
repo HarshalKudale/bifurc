@@ -228,7 +228,7 @@ without being asked for.
                                          the ones it does not have
   unset <id|name> <KEY>...               Remove variables of one environment
   auth <id|name> --login <request|flow> [--flow <name>] [--retry true|false] | --off
-                                         Run that login once on a 401, then send again (`↻ re-authenticated`)";
+                                         Run that login once on a 401 or 403, then send again (`↻ re-authenticated`)";
 
 const MAPPINGS: &str = "Usage: bifurc mappings <verb>
 

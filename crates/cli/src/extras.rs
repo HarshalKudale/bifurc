@@ -162,7 +162,7 @@ fn env_show(ctx: &mut Context) -> Result<String> {
     }))
 }
 
-/// `auth: login "Login as admin" (request) · retry on 401`.
+/// `auth: login "Login as admin" (request) · retry on 401 or 403`.
 fn auth_line(ctx: &mut Context, workspace: &str, auth: &Value) -> Result<String> {
     let login = &auth["login"];
     let kind = if login["kind"] == "flow" { "flow" } else { "request" };
@@ -170,12 +170,12 @@ fn auth_line(ctx: &mut Context, workspace: &str, auth: &Value) -> Result<String>
     let id = js_template(login.get("id"));
     let name =
         all.iter().find(|row| js_template(row.get("id")) == id).map_or(id.clone(), |row| js_template(row.get("name")));
-    let retry = if auth["retryOn401"] == true { "retry on 401" } else { "no retry on 401" };
+    let retry = if auth["retryOn401"] == true { "retry on 401 or 403" } else { "no retry" };
     Ok(format!("auth: login \"{name}\" ({kind}) · {retry}"))
 }
 
 /// `env auth <env> --login <request|flow> [--flow <name>] [--retry true|false]` marks the request or flow an
-/// environment logs in with, which is run once when a send answers 401 and `retry` is on; `--off` removes it.
+/// environment logs in with, which is run once when a send answers 401 or 403 and `retry` is on (`auth.retryOn` in the env JSON lists other statuses); `--off` removes it.
 fn env_auth(ctx: &mut Context) -> Result<String> {
     ctx.accept(&["login", "flow", "retry", "off", "force"], 1)?;
     let args = ctx.args;
@@ -228,7 +228,7 @@ fn env_auth(ctx: &mut Context) -> Result<String> {
         format!(
             "login \"{}\" ({kind}) · {}",
             js_template(hit.get("name")),
-            if retry { "retry on 401" } else { "no retry on 401" }
+            if retry { "retry on 401 or 403" } else { "no retry" }
         )
     };
     if env.get("workspaceId").is_none_or(Value::is_null) {
@@ -464,11 +464,11 @@ mod tests {
             a
         };
         let (out, calls) = go(&["env", "auth", "dev", "--login", "login", "--retry", "false"], answers());
-        assert_eq!(out.unwrap(), "Environment Dev: login \"Login\" (request) · no retry on 401");
+        assert_eq!(out.unwrap(), "Environment Dev: login \"Login\" (request) · no retry");
         let update = &payloads(&calls, "entity.update")[0];
         assert_eq!(update["entity"]["auth"], json!({"login": {"kind": "request", "id": "r1"}, "retryOn401": false}));
         let (out, calls) = go(&["env", "auth", "dev", "--login", "Sign in"], answers());
-        assert!(out.unwrap().ends_with("login \"Sign in\" (flow) · retry on 401"));
+        assert!(out.unwrap().ends_with("login \"Sign in\" (flow) · retry on 401 or 403"));
         assert_eq!(payloads(&calls, "entity.update")[0]["entity"]["auth"]["login"]["kind"], "flow");
         let (out, _) = go(&["env", "auth", "dev", "--login", "Same"], answers());
         assert_eq!(out.unwrap_err().code(), 2);
