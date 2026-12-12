@@ -15,7 +15,7 @@ Call
   bifurc curl -X POST http://127.0.0.1:8080/api/login -H 'Content-Type: application/json'
     -d '{\"email\":\"a@b.co\",\"password\":\"pw\"}' --extract csrf=.csrfToken --save Login   (one line)
   bifurc curl -X POST http://127.0.0.1:8080/api/items -H 'X-CSRF-Token: {{csrf}}' -d '{\"name\":\"x\"}' --body
-  Output: 201 Created · 12ms · 40B json. --body prints the body, --select .items[0].id one value,
+  Output: 201 Created · 12ms · 40B json. --body prints the body, --select <jq> what jq picks,
   --expect-status 201 or --expect '.done == true' exit 1 when wrong. --extract name=<.path|header.x|cookie.x>
   keeps a value as {{name}}; --session alice gives alice her own cookies and values.
 
@@ -327,12 +327,14 @@ Output of send (rest, graphql, soap, grpc): one line such as \"201 Created · 14
 a failure adds a reason line (\"✗ …\") and exits 1, and an error status shows up to 384 bytes of the body
   --body                                 The body, up to --max-body <bytes> (default 2048; 0 = all); text only
   --headers                              The response headers; secrets are masked (--reveal shows them on a terminal)
-  --select <path>                        Only what a jq-style path picks from the JSON body, one value per line
+  --select <jq>                          What a jq filter picks from the JSON body, one value per line
+                                         (.items[0].id, or full jq: '[.items[] | select(.done)] | length')
   --out <file>                           Save the whole body to a file
   --raw                                  Exactly the body bytes, nothing else
   --quiet                                Nothing printed; the exit code says it
   --expect-status <code>                 Exit 1 unless the status is this
-  --expect '<path> <op> <value>'         Exit 1 unless it holds, e.g. 'status < 300' or '.items | length > 0'; repeatable
+  --expect '<path> <op> <value>'         Exit 1 unless it holds, e.g. 'status < 300' or '.items | length > 0'; repeatable;
+                                         or a jq filter that must give true: 'all(.items[]; .id > 0)'
   --json                                 {schemaVersion, status, statusText, durationMs, size, contentType, tests, body, …}
 
 Body of a rest request
