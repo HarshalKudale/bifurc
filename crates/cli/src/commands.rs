@@ -613,7 +613,17 @@ pub fn env(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                         ""
                     };
                     let vars = e.get("variables").and_then(Value::as_array).map_or(0, Vec::len);
-                    with_field(&with_field(e, "active", json!(active)), "vars", json!(vars))
+                    // Secret-looking values print masked here as in `env show` (--reveal there shows them).
+                    let mut e = e.clone();
+                    for variable in e.get_mut("variables").and_then(Value::as_array_mut).into_iter().flatten() {
+                        let value = js_template(variable.get("value"));
+                        if crate::response::is_sensitive_name(&js_template(variable.get("key")))
+                            && !value.contains("{{vault.")
+                        {
+                            variable["value"] = json!(crate::response::mask(&value));
+                        }
+                    }
+                    with_field(&with_field(&e, "active", json!(active)), "vars", json!(vars))
                 })
                 .collect();
             Ok(ctx.print(&Value::Array(rows.clone()), || table(&rows, &["active", "id", "name", "vars"])))

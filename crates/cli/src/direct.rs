@@ -1048,6 +1048,28 @@ pub fn run(ctx: &mut Context, verb: &Verb) -> Result<String> {
             _ => format!("ok{pending}"),
         });
     }
+    // What a create or a copy made is one line: its name and id (--json has the whole item).
+    if verb.effect == Effect::Adds
+        && !ctx.json
+        && let Some(made) =
+            response.get("entity").or(Some(&response)).filter(|made| made.get("id").is_some_and(Value::is_string))
+    {
+        let id = js_template(made.get("id"));
+        let mut name = made.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+        if name.is_empty() && verb.words[1] == "create" {
+            name = args.positional(2).unwrap_or_default().to_string();
+        }
+        let what = match verb.words[1] {
+            "duplicate" => "Copied to",
+            _ => "Created",
+        };
+        let thing = group.trim_end_matches('s');
+        return Ok(if name.is_empty() {
+            format!("{what} {thing} {id}")
+        } else {
+            format!("{what} {thing} {name} ({id})")
+        });
+    }
     Ok(ctx.print(&response, || json(&response)))
 }
 
@@ -1132,14 +1154,16 @@ mod tests {
     fn arguments_go_where_the_row_says() {
         let argv = ["folders", "create", "Auth", "--tree", "request", "--parent", "f1"];
         let (out, calls) = go(&argv, vec![("config.get", Ok(config())), ("folder.add", Ok(json!({"id": "f2"})))]);
-        assert_eq!(serde_json::from_str::<Value>(&out.unwrap()).unwrap(), json!({"id": "f2"}));
+        assert_eq!(out.unwrap(), "Created folder Auth (f2)");
         assert_eq!(
             payloads(&calls, "folder.add"),
             [json!({"parentId": "f1", "name": "Auth", "kind": "request", "workspaceId": "w1"})]
         );
 
         let argv = ["env", "create", "Staging", "--workspace", "w2"];
-        let (_, calls) = go(&argv, vec![("config.get", Ok(config())), ("entity.create", Ok(json!({"id": "e9"})))]);
+        let made = json!({"id": "e9", "entity": {"id": "e9", "name": "Staging", "variables": []}});
+        let (out, calls) = go(&argv, vec![("config.get", Ok(config())), ("entity.create", Ok(made))]);
+        assert_eq!(out.unwrap(), "Created env Staging (e9)");
         assert_eq!(
             payloads(&calls, "entity.create"),
             [json!({"kind": "environments", "entity": {"variables": [], "name": "Staging"}, "workspaceId": "w2"})]

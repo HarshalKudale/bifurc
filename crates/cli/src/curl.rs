@@ -304,6 +304,13 @@ pub fn split(argv: &[String]) -> Result<(ParsedArgs, Curl)> {
         }
         for (name, inline) in found {
             let name = if name == "bifurc-json" { name } else { name.trim_start_matches('-').to_string() };
+            // `--json` with no data after it (last, or before another option) asks for bifurc's JSON output, as
+            // on every other command; curl's `--json <data>` always has its data next.
+            let name = match (name.as_str(), &inline, items.get(i)) {
+                ("json", None, None) => "bifurc-json".to_string(),
+                ("json", None, Some(next)) if next.starts_with('-') && next.len() > 1 => "bifurc-json".to_string(),
+                _ => name,
+            };
             let value = match (takes_value(&name), inline) {
                 (false, _) => None,
                 (true, Some(value)) => Some(value),
@@ -510,7 +517,7 @@ fn save(
     ty: &RequestType,
     entity: &mut Value,
     name: &str,
-) -> Result<(String, String)> {
+) -> Result<(String, String, bool)> {
     let args = ctx.args;
     let all: Vec<&RequestType> = TYPES.iter().collect();
     let existing = saved(ctx, workspace, &all)?
@@ -539,6 +546,7 @@ fn save(
         return Err(CliError::usage("--folder needs a folder name"));
     }
     let folder = if parts.is_empty() { None } else { Some(folder_id(ctx, workspace, "request", &parts)?) };
+    let is_new = existing.is_none();
     let id = match existing {
         Some((_, mut found)) => {
             // What the command describes replaces the request's; its id, folder, scripts and tests stay.
@@ -570,7 +578,7 @@ fn save(
     }
     let place = if parts.is_empty() { String::new() } else { format!(" ({}/)", parts.join("/")) };
     let templated = if used.is_empty() { String::new() } else { format!(" · {} templatized", used.join(", ")) };
-    Ok((id, format!("saved \"{name}\"{place}{templated}")))
+    Ok((id, format!("saved \"{name}\"{place}{templated}"), is_new))
 }
 
 /// Run the curl command: build the request, save it if asked, send it and print the response.
@@ -610,12 +618,12 @@ pub fn run(ctx: &mut Context, call: &Curl) -> Result<String> {
         }
     }
 
-    let (id, note) = match name {
+    let (id, note, created) = match name {
         Some(name) => {
-            let (id, note) = save(ctx, &workspace, ty, &mut entity, name)?;
-            (Some(id), Some(note))
+            let (id, note, created) = save(ctx, &workspace, ty, &mut entity, name)?;
+            (Some(id), Some(note), created)
         }
-        None => (None, None),
+        None => (None, None, false),
     };
     if args.has("save-only") {
         let note = note.unwrap_or_default();
@@ -642,7 +650,18 @@ pub fn run(ctx: &mut Context, call: &Curl) -> Result<String> {
         payload["jar"] = json!(false);
     }
     add_overrides(ctx, ty, &workspace, None, &mut payload)?;
-    let answer = ctx.request(send, payload)?;
+    let answer = match ctx.request(send, payload) {
+        Ok(answer) => answer,
+        // A request this command just saved and that could not be sent at all (server down, bad host) is
+        // taken back, so the next session does not find a call that never worked.
+        Err(error) => {
+            if created && let Some(id) = &id {
+                let _ = ctx.request("entity.delete", json!({ "kind": ty.kind, "id": id }));
+                eprintln!("not saved \"{}\": the send failed", name.unwrap_or_default());
+            }
+            return Err(error);
+        }
+    };
     let response = if ty.name == "rest" { Response::from_rest(&answer) } else { Response::from_text(&answer) };
     let mut shown = present(ctx, &response);
     if call.fail && response.status >= 400 {
@@ -717,6 +736,12 @@ mod tests {
         assert!(args.has("json"));
         let (args, _) = splitting(&["--json={\"a\":1}", "https://h/u"]).unwrap();
         assert!(!args.has("json"));
+        // With no data after it, --json is the output every other command means by it.
+        for argv in [&["https://h/u", "--json"][..], &["https://h/u", "--json", "--body"][..]] {
+            let (args, call) = splitting(argv).unwrap();
+            assert_eq!(call.tokens, ["https://h/u"]);
+            assert!(args.has("json"));
+        }
     }
 
     #[test]
