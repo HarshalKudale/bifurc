@@ -301,8 +301,22 @@ pub fn register(registry: &mut CommandRegistry) {
         }
         Ok(json!({ "text": resolve_vars(str_of(&params, "text"), env.as_ref()) }))
     });
-    registry.register_sync("env.getMerged", |params, _| {
+    registry.register_sync("env.getMerged", |params, _| -> Result<Value> {
         let ws_id = str_of(&params, "workspaceId");
+        // `environmentId`: that environment over Global, whichever is selected (`env show staging`).
+        if let Some(id) = params.get("environmentId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+            let environments = read_all_entities(ws_id, "environments");
+            let find = |id: &str| environments.iter().find(|e| str_of(e, "id") == id);
+            let Some(env) = find(id) else {
+                return Err(crate::protocol::EngineError::not_found(format!("No environment \"{id}\".")));
+            };
+            let mut merged = merge_env_vars(find(GLOBAL_ENV_ID), Some(env)).unwrap_or(Value::Null);
+            merged["workspaceId"] = json!(ws_id);
+            if let Some(auth) = env.get("auth").filter(|auth| auth.is_object()) {
+                merged["auth"] = auth.clone();
+            }
+            return Ok(merged);
+        }
         let mut merged = load_merged_environment(ws_id).unwrap_or(Value::Null);
         // The selected environment's login, for `env show`; resolving never reads it.
         if let Some(auth) = selected_environment(ws_id).and_then(|env| env.get("auth").cloned()) {

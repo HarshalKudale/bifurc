@@ -193,8 +193,8 @@ pub(crate) fn need(value: Option<&str>, what: &str) -> Result<String> {
 /// The error of a verb the group does not have. Deleting and syncing one item are the desktop app's.
 pub(crate) fn unknown_verb(group: &str, verb: &str) -> CliError {
     let hint = match verb {
-        "revert" | "push" | "pull" | "publish" | "commit" | "discard" => "; git is under: bifurc sync",
-        _ => "",
+        "revert" | "push" | "pull" | "publish" | "commit" | "discard" => "; git is under: bifurc sync".to_string(),
+        _ => crate::guess::verb_hint(group, verb),
     };
     CliError::usage(format!("unknown: {group} {verb}{hint} (see: bifurc {group} --help)"))
 }
