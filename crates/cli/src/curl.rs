@@ -518,6 +518,81 @@ pub(crate) fn folder_id(ctx: &mut Context, workspace: &str, tree: &str, parts: &
     Ok(parent.expect("a folder path has a part"))
 }
 
+/// The first line of each pair of post-script lines that keep an `--extract name=path`.
+const KEPT: &str = "// bifurc --extract ";
+
+/// The keys and indexes of a plain body path such as `.data.items[0].id`, or `None` for anything else.
+fn plain_path(path: &str) -> Option<Vec<Value>> {
+    let mut rest = path.strip_prefix('.').unwrap_or(path);
+    let mut steps = Vec::new();
+    while !rest.is_empty() {
+        if let Some(inner) = rest.strip_prefix('[') {
+            let (index, after) = inner.split_once(']')?;
+            steps.push(json!(index.parse::<u64>().ok()?));
+            rest = after.strip_prefix('.').unwrap_or(after);
+            continue;
+        }
+        let end = rest.find(['.', '[']).unwrap_or(rest.len());
+        let key = &rest[..end];
+        if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '$') {
+            return None;
+        }
+        steps.push(json!(key));
+        rest = rest[end..].strip_prefix('.').unwrap_or(&rest[end..]);
+    }
+    (!steps.is_empty()).then_some(steps)
+}
+
+/// The post-script lines that keep each `--extract` on every send of a saved request, and the names they keep.
+/// A path a script cannot read (a cookie, a jq filter) is left to this one send.
+fn extract_script(specs: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut names = Vec::new();
+    for spec in specs {
+        let (name, path) = crate::select::parse_pair(spec, "--extract").map_err(CliError::usage)?;
+        let read = if path == "status" {
+            "bc.response.status".to_string()
+        } else if let Some(header) = path.strip_prefix("header.") {
+            format!("bc.response.headers.get({})", json!(header))
+        } else if let Some(steps) = plain_path(&path).filter(|_| !path.starts_with("cookie.")) {
+            format!("bc.response.json(); {}.forEach(function (k) {{ v = v == null ? v : v[k]; }})", Value::Array(steps))
+        } else {
+            continue;
+        };
+        lines.push(format!("{KEPT}{name}={path}"));
+        lines.push(format!(
+            "{{ var v = {read}; if (v != null) bc.environment.set({}, typeof v === \"string\" ? v : JSON.stringify(v)); }}",
+            json!(name)
+        ));
+        names.push(name);
+    }
+    Ok((lines, names))
+}
+
+/// `script` with the lines that keep the `names` replaced by `lines`.
+fn with_kept(script: &str, names: &[String], lines: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut skip = false;
+    for line in script.lines() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if let Some(kept) = line.strip_prefix(KEPT)
+            && names.iter().any(|name| kept.split_once('=').is_some_and(|(n, _)| n == name))
+        {
+            skip = true;
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last().is_some_and(|line| line.trim().is_empty()) {
+        out.pop();
+    }
+    out.extend(lines.iter().map(String::as_str));
+    out.join("\n")
+}
+
 /// Save the request as `name` (updating the one of that name with `--update`); returns its id and the line
 /// that says so.
 fn save(
@@ -549,6 +624,8 @@ fn save(
         let vars = variables(ctx, workspace)?;
         templatize(entity, ty, &vars)
     };
+    let (kept_lines, kept_names) =
+        if ty.name == "rest" { extract_script(args.flags("extract"))? } else { (Vec::new(), Vec::new()) };
     let parts: Vec<&str> =
         args.flag("folder").map(|f| f.split('/').filter(|p| !p.is_empty()).collect()).unwrap_or_default();
     if args.has("folder") && parts.is_empty() {
@@ -568,12 +645,18 @@ fn save(
             if let Some(folder) = &folder {
                 found["folderId"] = json!(folder);
             }
+            if !kept_names.is_empty() {
+                found["postScript"] = json!(with_kept(&text(&found, "postScript"), &kept_names, &kept_lines));
+            }
             found["workspaceId"] = json!(workspace);
             ctx.request("entity.update", json!({ "kind": ty.kind, "entity": found }))?;
             id_of(&found)
         }
         None => {
             entity["name"] = json!(name);
+            if !kept_names.is_empty() {
+                entity["postScript"] = json!(kept_lines.join("\n"));
+            }
             if let Some(folder) = &folder {
                 entity["folderId"] = json!(folder);
             }
@@ -587,7 +670,16 @@ fn save(
     }
     let place = if parts.is_empty() { String::new() } else { format!(" ({}/)", parts.join("/")) };
     let templated = if used.is_empty() { String::new() } else { format!(" · {} templatized", used.join(", ")) };
-    Ok((id, format!("saved \"{name}\"{place}{templated}"), is_new))
+    let keeps = if kept_names.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " · every send keeps {} (per environment)",
+            kept_names.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ")
+        )
+    };
+    ctx.kept_extracts = kept_names;
+    Ok((id, format!("saved \"{name}\"{place}{templated}{keeps}"), is_new))
 }
 
 /// Run the curl command: build the request, save it if asked, send it and print the response.
@@ -996,6 +1088,52 @@ mod tests {
         assert_eq!((update["url"].clone(), update["testScript"].clone()), (json!("https://h/u"), json!("// kept")));
         assert_eq!(update["name"], "create USER");
         assert!(payloads(&calls, "request.send").is_empty());
+    }
+
+    #[test]
+    fn a_saved_request_keeps_its_extracts_in_its_post_script_on_every_send() {
+        assert_eq!(plain_path(".data.items[0].id"), Some(vec![json!("data"), json!("items"), json!(0), json!("id")]));
+        assert_eq!(plain_path("csrfToken"), Some(vec![json!("csrfToken")]));
+        assert_eq!(plain_path(".items[] | .id"), None);
+        assert_eq!(plain_path("."), None);
+
+        let existing = json!([{ "id": "r7", "name": "Login", "method": "POST", "url": "old", "headers": {}, "body": "",
+            "postScript": "console.log(1);\n// bifurc --extract csrf=.old\n{ old }\n// bifurc --extract other=.x\n{ x }" }]);
+        let (done, calls) = go(
+            &[
+                "https://h/login",
+                "--save",
+                "Login",
+                "--update",
+                "--save-only",
+                "--extract",
+                "csrf=.data.csrf",
+                "--extract",
+                "token=header.X-Token",
+                "--extract",
+                "sid=cookie.sid",
+                "--extract",
+                "n=.a | length",
+            ],
+            answers("https://h/login", json!({}), "", &[], existing),
+        );
+        assert_eq!(done.unwrap(), "saved \"Login\" · every send keeps {{csrf}}, {{token}} (per environment)");
+        let script = payloads(&calls, "entity.update")[0]["entity"]["postScript"].as_str().unwrap().to_string();
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(
+            &lines[..5],
+            [
+                "console.log(1);",
+                "// bifurc --extract other=.x",
+                "{ x }",
+                "// bifurc --extract csrf=.data.csrf",
+                "{ var v = bc.response.json(); [\"data\",\"csrf\"].forEach(function (k) { v = v == null ? v : v[k]; }); \
+             if (v != null) bc.environment.set(\"csrf\", typeof v === \"string\" ? v : JSON.stringify(v)); }",
+            ]
+        );
+        assert_eq!(lines[5], "// bifurc --extract token=header.X-Token");
+        assert!(lines[6].starts_with("{ var v = bc.response.headers.get(\"X-Token\");"));
+        assert_eq!(lines.len(), 7);
     }
 
     #[test]

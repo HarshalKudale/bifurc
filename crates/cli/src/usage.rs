@@ -17,10 +17,10 @@ Call
   bifurc curl -X POST http://127.0.0.1:8080/api/items -H 'X-CSRF-Token: {{csrf}}' -d '{\"name\":\"x\"}' --body
   Output: 201 Created · 12ms · 40B json. --body prints the body, --select <jq> what jq picks,
   --expect-status 201 or --expect '.done == true' exit 1 when wrong. --extract name=<.path|header.x|cookie.x>
-  keeps a value as {{name}}; --session alice gives alice her own cookies and values.
+  keeps a value as {{name}} (--save: every send, per env); --session alice: her own jar, values.
 
 Repeat (a later session starts here)
-  bifurc status    (one call: environments with their base URLs and logins, saved requests, mock servers)
+  bifurc status    (one call: environments, base URLs, logins, saved requests, mock servers)
   bifurc requests send Login --env staging --var id=7 --body ; bifurc env show staging
   bifurc env auth dev --login Login (log in again on 401 or 403)
 
@@ -176,7 +176,9 @@ Output        --body --headers --select <path> --out <file> --max-body <bytes> -
               --bifurc-json     The machine-readable result (--json is curl's: data to send)
 Run           --var KEY=VALUE   A variable for this run (repeatable)    --env <name>   Another environment
               --no-jar          Send without the workspace's cookie jar   --fresh-session   An empty throwaway jar
-              --extract name=<path>   Keep a value of the response for later {{name}} (see: bifurc session --help)";
+              --extract name=<path>   Keep a value of the response for later {{name}} (see: bifurc session --help);
+                                      with --save, every send of the saved request keeps it, in the environment
+                                      it is sent with (a post-script line; cookie.x and jq filters: this send only)";
 
 const WAIT: &str = "Usage: bifurc wait <url|health check> [--status <code>] [--timeout 30s] [--interval 500ms]
        bifurc wait --port <n> [--host localhost] [--timeout 30s] [--interval 500ms]
