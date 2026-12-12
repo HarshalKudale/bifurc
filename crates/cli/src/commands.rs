@@ -29,6 +29,8 @@ pub struct Context<'a> {
     picked: Option<Option<(String, WorkspaceSource)>>,
     /// The `--extract` names a saved request's post-script now keeps, which the response need not store too.
     pub(crate) kept_extracts: Vec<String>,
+    /// One row of `requests send --each`: variables laid over `--var` for this send of the batch.
+    pub(crate) batch_vars: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What picked the workspace a command acts on.
@@ -65,6 +67,7 @@ impl<'a> Context<'a> {
             env_workspace: None,
             picked: None,
             kept_extracts: Vec::new(),
+            batch_vars: serde_json::Map::new(),
         }
     }
 

@@ -24,7 +24,7 @@ const SHEET: &str = r#"## Bifurc
 Bifurc runs on this machine. Use `bifurc` instead of curl or a throwaway script to call the API, fake its answers for the UI, and read what the browser sent: it keeps cookies and values between calls, prints one line per response, and a saved request is repeated with one short command.
 - Wait until the app is up before the first call: `bifurc wait http://localhost:3000/health` (any URL of the app; exit 4 when it never answers). `bifurc status` shows Bifurc itself.
 - Call once and save it: `bifurc curl -X POST {{baseUrl}}/login -H 'Content-Type: application/json' -d '{"email":"a@b.co"}' --save "Login" --folder auth`
-- Repeat it, never retype it: `bifurc requests send "Login" --expect-status 200`; `bifurc status` shows the saved ones, the environments with their base URLs and logins, and the mock servers (check it first). `--save` refuses a name that exists: send that one, or add `--update`.
+- Repeat it, never retype it: `bifurc requests send "Login" --expect-status 200` (`--var id=7` fills {{id}}; `--each id=1,2,3` sends once per value, a line each); `bifurc status` shows the saved ones, the environments with their base URLs and logins, and the mock servers (check it first). `--save` refuses a name that exists: send that one, or add `--update`.
 - Each response is one line (`201 Created · 142ms · 4.2KB json`). `--expect-status 403`, `--expect '.status == "cancelled"'` exit 1 when wrong; `--select .id`, `--body`, `--headers` show more.
 - Several users or roles: one cookie jar each by adding `--session alice` to any command (or BIFURC_SESSION=alice); `--extract csrf=.csrfToken` keeps a value as {{csrf}} for that session (with `--save`, every send of the saved login keeps it again, per environment) (`-H 'X-CSRF-Token: {{csrf}}'`; a token sent as a header or cookie: `--extract csrf=header.x-csrf-token` or `csrf=cookie.XSRF-TOKEN`); `--fresh-session` sends without cookies; `bifurc cookies clear` empties the jar.
 - Several projects on one machine: pin this repo's workspace with BIFURC_WORKSPACE=<name> (or `-w <name>` on a command) so the app's active workspace does not matter; `bifurc status` shows which one a command acts on and why.
@@ -36,9 +36,9 @@ Bifurc runs on this machine. Use `bifurc` instead of curl or a throwaway script 
 - Hosts that are not `*.localhost` reach mocks, faults and capture only through the forward proxy: `bifurc proxy status`.
 - Flows: `bifurc flows create --steps checkout.yaml`; `bifurc flows run "Checkout"`. A folder of requests: `bifurc runner run auth --bail`
 - Variables: `bifurc env show`; a send takes `--env <name>`; `bifurc env auth dev --login Login` logs in again on a 401 or 403; `bifurc changes` lists what others changed since you last asked.
-- Secrets print masked and vault values never print. Do not paste tokens into commands: use {{variables}}.
+- Secrets print masked and vault values never print. Keep passwords and tokens as environment variables (`bifurc env set dev password=…`) and use {{variables}} in commands; a vault is optional.
 - Windows Git Bash rewrites arguments that start with `/`: set `MSYS_NO_PATHCONV=1` or use a glob: `bifurc capture list --path '*/orders'`
-- More: bifurc <group> --help, bifurc help <group> --examples."#;
+- More: bifurc help <word> finds the lines of every help that name it (help csrf); bifurc help <group> --examples."#;
 
 const SKILL_HEAD: &str = "---\nname: bifurc\ndescription: Use for every HTTP call to the app's API instead of curl, to fake API answers (empty, error, slow) when testing UI states, and to read the requests a browser sent. Covers the user's Bifurc workspace: saved requests, sessions, mocks, faults, captured traffic, flows.\n---\n\n";
 
