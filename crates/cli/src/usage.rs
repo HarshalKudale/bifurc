@@ -26,7 +26,9 @@ Stub an API the app needs
   bifurc mocks serve --port 4010 --detach    (127.0.0.1:4010/api/items/42 answers {\"id\":\"42\"})
   bifurc mocks update Item -d '{\"id\":\"{{path.id}}\",\"n\":1}'   (changes only what is given)
 
-Groups: requests env mocks curl session cookies vars capture flows runner wait status agent; all: help --all
+Groups (help <group>): requests env mocks session cookies vars capture flows runner contract changes wait
+  status agent setup workspaces mappings rules folders health services logs port mail webhooks faults record
+  replay sync history export import vault account proxy settings tls engine update
 Options: -w <workspace>  --session <name>  --json. Exit: 0 ok, 1 check failed, 2 usage, 3 not found, 4 network";
 
 /// The full usage text, printed for `help --all`.
@@ -1569,6 +1571,7 @@ pub(crate) mod tests {
         groups.extend(direct::verbs().iter().map(|verb| verb.words[0]).filter(|group| *group != "update"));
         for group in groups {
             assert!(USAGE.contains(&format!("\n  {group} ")), "{group} is not in the overview");
+            assert!(words(OVERVIEW).contains(&group), "{group} is not in the short overview");
             let help = group_usage(group).unwrap_or_else(|| panic!("{group} has no help"));
             assert!(help.starts_with(&format!("Usage: bifurc {group} ")), "{group}");
         }
