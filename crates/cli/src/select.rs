@@ -274,7 +274,17 @@ fn run(value: &Value, stages: &[Stage]) -> Result<Vec<Value>, String> {
 /// Every output of `path` applied to `value`: one value, or several when the path iterates with `[]`.
 pub fn select(value: &Value, path: &str) -> Result<Vec<Value>, String> {
     match parse_pipeline(path) {
-        Ok(stages) => run(value, &stages),
+        Ok(stages) => {
+            let found = run(value, &stages)?;
+            // A bare word the body lacks, such as `tojson` or `@json`, is jq rather than a key.
+            let bare = !path.trim_start().starts_with(['.', '[']);
+            if bare && found.iter().all(Value::is_null) {
+                if let Ok(jq) = crate::jq::run(value, path) {
+                    return Ok(jq);
+                }
+            }
+            Ok(found)
+        }
         // jq when the subset does not read it; the subset's own reason when jq does not either.
         Err(reason) => crate::jq::run(value, path).map_err(|e| if e.contains("not a jq filter") { reason } else { e }),
     }
@@ -871,5 +881,11 @@ mod tests {
         // The subset still reads what it reads, a string on the right included.
         assert!(parse(".items[0].s == open").unwrap().check(&body, 200).is_ok());
         assert!(parse("nonsense ((").is_err());
+        // A bare word the body lacks is jq; one it has is still the key.
+        assert_eq!(select(&json!({"a": 1}), "@json").unwrap(), [json!(r#"{"a":1}"#)]);
+        assert_eq!(select(&json!({"a": 1}), "tojson").unwrap(), [json!(r#"{"a":1}"#)]);
+        assert_eq!(select(&json!({"tojson": 5}), "tojson").unwrap(), [json!(5)]);
+        assert_eq!(select(&json!({"a": 1}), "missing").unwrap(), [Value::Null]);
+        assert_eq!(select(&body, "[.items[0].id, .items[0].s] | @tsv").unwrap(), [json!("1\topen")]);
     }
 }
