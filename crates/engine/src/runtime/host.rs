@@ -254,6 +254,9 @@ impl WorkspaceHost {
         if start_listeners {
             crate::mail::ensure(&settings);
         }
+        for note in crate::mocks::restore() {
+            notice(&note);
+        }
 
         let served: Arc<RwLock<Vec<ServedWorkspace>>> = Arc::new(RwLock::new(Vec::new()));
         let edge_port = opts.edge_port.unwrap_or_else(|| settings.port());

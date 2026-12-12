@@ -229,3 +229,51 @@ async fn sessions_keep_their_cookies_variables_and_environment_apart() {
     crate::cookies::forget(WS);
     crate::cookies::reset_session(WS, "b");
 }
+
+#[tokio::test]
+async fn a_workspace_that_keeps_cookies_keeps_its_sessions_variables_through_a_restart() {
+    let _root = scratch_data_root();
+    crate::cookies::forget(WS);
+    let events: &'static EngineEventBus = Box::leak(Box::new(EngineEventBus::new()));
+    let registry = registry();
+    let configure = |keep: bool| {
+        let registry = registry.clone();
+        async move {
+            let ctx = crate::kernel::CommandContext::internal(registry.clone());
+            registry
+                .invoke("cookies.configure", json!({ "workspaceId": WS, "clearOnRestart": !keep }), ctx)
+                .await
+                .unwrap();
+        }
+    };
+    let file = crate::workspace::paths::data_dir().join("sessions").join(format!("{WS}.json"));
+
+    // Cleared on restart (the default): the variables live in memory only.
+    let mut a = Connection::open(&registry, events, Some("a")).await;
+    a.ask("session.setVariables", json!({ "variables": { "csrf": "t1" } })).await;
+    assert!(!file.exists());
+    super::forget_all();
+    let mut a = Connection::open(&registry, events, Some("a")).await;
+    assert_eq!(a.ask("session.get", json!({})).await["variables"], json!([]));
+
+    // Kept: a named session's and the default session's variables come back after a restart.
+    configure(true).await;
+    a.ask("session.setVariables", json!({ "variables": { "csrf": "t2" } })).await;
+    let mut app = Connection::open(&registry, events, None).await;
+    app.ask("session.setVariables", json!({ "variables": { "token": "x" } })).await;
+    assert!(file.exists());
+    super::forget_all();
+    let mut a = Connection::open(&registry, events, Some("a")).await;
+    let mut app = Connection::open(&registry, events, None).await;
+    assert_eq!(a.ask("session.get", json!({})).await["variables"], json!([{ "key": "csrf", "value": "t2" }]));
+    assert_eq!(app.ask("session.get", json!({})).await["variables"], json!([{ "key": "token", "value": "x" }]));
+
+    // A reset session is gone from the file too; clearing on restart again deletes it.
+    a.ask("session.reset", json!({})).await;
+    super::forget_all();
+    let mut a = Connection::open(&registry, events, Some("a")).await;
+    assert_eq!(a.ask("session.get", json!({})).await["variables"], json!([]));
+    configure(false).await;
+    assert!(!file.exists());
+    crate::cookies::forget(WS);
+}

@@ -4,8 +4,9 @@
 //! request and [`collect`] on its response. Outside a scope both do nothing, so traffic that only passes
 //! through the engine (the proxies, health checks) never meets the jar.
 //!
-//! A jar lives as long as the engine. A workspace whose `clearCookiesOnRestart` is off also has its jar
-//! written beside `app.json` (never in the workspace's repository) and read back after a restart.
+//! A jar lives as long as the engine. A workspace whose `clearCookiesOnRestart` is off also has its jar, and
+//! the jar of each named session, written beside `app.json` (never in the workspace's repository) and read back
+//! after a restart. A task's own jar under [`private`] is never written.
 //!
 //! Unlike a browser, the jar keeps a site's cookies apart by port when the address names one: two local
 //! servers (dev on :3000, staging on :3001) each keep their own login. An address on the scheme's own port
@@ -61,7 +62,8 @@ pub async fn private<F: Future>(owner: &str, work: F) -> F::Output {
 }
 
 /// The jar a request of `ws_id` sent from this task uses: the workspace's, the task's own under [`private`], or
-/// that of the named session the command runs in (kept until `session.reset`, never saved or announced). A task
+/// that of the named session the command runs in (kept until `session.reset`, never announced; saved as the
+/// workspace's is). A task
 /// spawned to send takes it along, as it takes the workspace: `scoped(&jar_of(ws_id), …)`.
 pub fn jar_of(ws_id: &str) -> String {
     if is_private(ws_id) {
@@ -83,6 +85,20 @@ pub fn forget_all() {
 pub fn reset_session(ws_id: &str, name: &str) {
     let key = format!("{ws_id}#session:{name}");
     JARS.lock().retain(|held, _| held != &key && !held.starts_with(&format!("{key}@")));
+    remove_files(&file_stem(&key), false);
+}
+
+/// Delete the files of the jar named `stem`, its plain one and one per port, or with `sessions` those of every
+/// named session of the workspace `stem`.
+fn remove_files(stem: &str, sessions: bool) {
+    let prefix = if sessions { format!("{stem}.session.") } else { stem.to_string() };
+    for entry in std::fs::read_dir(data_dir().join("cookies")).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let rest = name.strip_suffix(".json").and_then(|n| n.strip_prefix(&prefix));
+        if rest.is_some_and(|rest| sessions || rest.is_empty() || rest.starts_with('@')) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// What a jar's key adds for a site on its own port: `@3000`; nothing on the scheme's default port.
@@ -100,12 +116,13 @@ fn suffixes(ws_id: &str) -> Vec<String> {
             found.push(suffix.to_string());
         }
     }
-    if !is_private(&base) && !clears_on_restart(ws_id) {
+    if kept(&base) {
         let dir = data_dir().join("cookies");
+        let stem = file_stem(&base);
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if let Some(suffix) =
-                name.strip_suffix(".json").and_then(|n| n.strip_prefix(ws_id)).filter(|s| s.starts_with('@'))
+                name.strip_suffix(".json").and_then(|n| n.strip_prefix(&stem)).filter(|s| s.starts_with('@'))
             {
                 found.push(suffix.to_string());
             }
@@ -125,11 +142,32 @@ fn is_private(jar: &str) -> bool {
     jar.contains('#')
 }
 
-fn jar_file(ws_id: &str, suffix: &str) -> PathBuf {
-    data_dir().join("cookies").join(format!("{ws_id}{suffix}.json"))
+/// Whether `jar` is written to disk: a workspace's or a named session's, when the workspace keeps cookies.
+fn kept(jar: &str) -> bool {
+    let (ws_id, rest) = jar.split_once('#').unwrap_or((jar, ""));
+    (rest.is_empty() || rest.starts_with("session:")) && !clears_on_restart(ws_id)
 }
 
-fn clears_on_restart(ws_id: &str) -> bool {
+/// The file name of `jar` without its port and extension: the workspace's id, and for a named session
+/// `<id>.session.<name>`, its name kept to letters, digits, `-` and `_`.
+fn file_stem(jar: &str) -> String {
+    match jar.split_once("#session:") {
+        Some((ws_id, name)) => {
+            let name: String =
+                name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+            format!("{ws_id}.session.{name}")
+        }
+        None => jar.split('#').next().unwrap_or(jar).to_string(),
+    }
+}
+
+fn jar_file(jar: &str, suffix: &str) -> PathBuf {
+    data_dir().join("cookies").join(format!("{}{suffix}.json", file_stem(jar)))
+}
+
+/// Whether the workspace forgets its cookies (and its sessions' runtime variables) when the engine restarts.
+pub fn clears_on_restart(ws_id: &str) -> bool {
+    let ws_id = ws_id.split('#').next().unwrap_or(ws_id);
     load_settings()
         .workspace(ws_id)
         .and_then(|ws| ws.get("clearCookiesOnRestart"))
@@ -148,28 +186,32 @@ fn with_jar_suffix<T>(ws_id: &str, suffix: &str, work: impl FnOnce(&mut CookieSt
     let key = format!("{base}{suffix}");
     let mut jars = JARS.lock();
     let jar = jars.entry(key).or_insert_with(|| {
-        if is_private(&base) || clears_on_restart(ws_id) {
+        if !kept(&base) {
             return CookieStore::default();
         }
-        std::fs::File::open(jar_file(ws_id, suffix))
+        std::fs::File::open(jar_file(&base, suffix))
             .ok()
             .and_then(|file| cookie_store::serde::json::load_all(std::io::BufReader::new(file)).ok())
             .unwrap_or_default()
     });
     let out = work(jar);
-    save(ws_id, suffix, jar);
+    save(&base, suffix, jar);
     out
 }
 
 /// Write the jar when the workspace keeps cookies. Session cookies are kept too: the engine has no "browser
 /// closed" moment other than the restart the user chose to keep them through.
-fn save(ws_id: &str, suffix: &str, jar: &CookieStore) {
-    if is_private(&jar_of(ws_id)) || clears_on_restart(ws_id) {
+fn save(base: &str, suffix: &str, jar: &CookieStore) {
+    if !kept(base) {
+        return;
+    }
+    if jar.iter_any().next().is_none() {
+        let _ = std::fs::remove_file(jar_file(base, suffix));
         return;
     }
     let mut out = Vec::new();
     if cookie_store::serde::json::save_incl_expired_and_nonpersistent(jar, &mut out).is_ok() {
-        let file = jar_file(ws_id, suffix);
+        let file = jar_file(base, suffix);
         let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
         let _ = std::fs::write(file, out);
     }
@@ -289,10 +331,11 @@ pub fn apply(ws_id: &str, url: &str, ops: &Value) {
 
 /// Drop a deleted workspace's jars and their files.
 pub fn forget(ws_id: &str) {
-    for suffix in suffixes(ws_id) {
-        let _ = std::fs::remove_file(jar_file(ws_id, &suffix));
-    }
-    JARS.lock().retain(|key, _| key != ws_id && !key.starts_with(&format!("{ws_id}@")));
+    remove_files(ws_id, false);
+    remove_files(ws_id, true);
+    JARS.lock().retain(|key, _| {
+        key != ws_id && !key.starts_with(&format!("{ws_id}@")) && !key.starts_with(&format!("{ws_id}#"))
+    });
 }
 
 fn domain_of(cookie: &cookie_store::Cookie<'_>) -> String {
@@ -392,11 +435,18 @@ pub fn register(registry: &mut CommandRegistry) {
         save_settings(&settings)?;
         for suffix in suffixes(ws_id) {
             if clear {
-                let _ = std::fs::remove_file(jar_file(ws_id, &suffix));
+                let _ = std::fs::remove_file(jar_file(&jar_of(ws_id), &suffix));
             } else {
                 with_jar_suffix(ws_id, &suffix, |_| ());
             }
         }
+        if clear {
+            // Every port's file, also the ones `suffixes` no longer lists now that the workspace clears them.
+            let ws = ws_id.split('#').next().unwrap_or(ws_id);
+            remove_files(ws, false);
+            remove_files(ws, true);
+        }
+        crate::env::session::keep_changed(ws_id.split('#').next().unwrap_or(ws_id));
         changed(ws_id);
         Ok(json!({ "ok": true }))
     });
@@ -577,8 +627,51 @@ mod tests {
         login().await;
         assert_eq!(after_restart().await.as_deref(), Some("sid=abc"));
 
+        scoped("ws1", async { collect("http://h.test:3000/", &response(&["sid=port"])) }).await;
+        assert!(jar_file("ws1", "@3000").exists());
         call("cookies.configure", json!({ "workspaceId": "ws1", "clearOnRestart": true })).await;
-        assert!(!jar_file("ws1", "").exists());
+        assert!(!jar_file("ws1", "").exists() && !jar_file("ws1", "@3000").exists());
         assert_eq!(after_restart().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_named_session_keeps_its_jar_through_a_restart_as_the_workspace_does() {
+        let _root = scratch_data_root();
+        forget("ws1");
+        call("cookies.configure", json!({ "workspaceId": "ws1", "clearOnRestart": false })).await;
+        let in_session = |name: &'static str, url: &'static str, set: Option<&'static str>| {
+            crate::env::session::enter("ws1", name, async move {
+                scoped(&jar_of("ws1"), async move {
+                    if let Some(set) = set {
+                        collect(url, &response(&[set]));
+                    }
+                    sent(url, None)
+                })
+                .await
+            })
+        };
+        in_session("alice", "http://h.test:3000/", Some("sid=alice")).await;
+        in_session("bob", "http://h.test:3000/", Some("sid=bob")).await;
+        assert!(jar_file("ws1#session:alice", "@3000").exists());
+        JARS.lock().clear();
+        assert_eq!(in_session("alice", "http://h.test:3000/", None).await.as_deref(), Some("sid=alice"));
+        assert_eq!(in_session("bob", "http://h.test:3000/", None).await.as_deref(), Some("sid=bob"));
+
+        // A task's own jar is never written; a reset session forgets its file too.
+        private("owner", scoped("ws1", async { collect("http://h.test/", &response(&["owned=yes"])) })).await;
+        let files: String = std::fs::read_dir(data_dir().join("cookies"))
+            .unwrap()
+            .flatten()
+            .map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default())
+            .collect();
+        assert!(!files.contains("owned"));
+        reset_session("ws1", "alice");
+        assert!(!jar_file("ws1#session:alice", "@3000").exists());
+        JARS.lock().clear();
+        assert_eq!(in_session("alice", "http://h.test:3000/", None).await, None);
+        assert_eq!(in_session("bob", "http://h.test:3000/", None).await.as_deref(), Some("sid=bob"));
+
+        forget("ws1");
+        assert!(!jar_file("ws1#session:bob", "@3000").exists());
     }
 }

@@ -13,7 +13,7 @@ pub use handler::{
 };
 
 pub use pattern::{MockRequest, fill_response};
-pub use serve::stop_owned_by;
+pub use serve::{restore, stop_owned_by};
 
 use crate::kernel::CommandRegistry;
 

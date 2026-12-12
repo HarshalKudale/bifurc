@@ -6,10 +6,12 @@
 //! afterwards instead of being written to the environment's file. A connection with no name is the default
 //! session: the app's jar, the stored environment and script writes to the file as always; only the runtime
 //! variables the command line extracts (`--extract`, `vars set`) are kept, in a layer the app never sees.
-//! Layers live as long as the engine and are never written to disk.
+//! Layers live as long as the engine. A workspace that keeps its cookies through a restart (its
+//! `clearCookiesOnRestart` is off) keeps its layers too, in `sessions/<workspace>.json` beside `app.json`, so a
+//! login and the token taken from it come back together.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     sync::{Arc, LazyLock},
 };
@@ -22,11 +24,11 @@ use crate::{
     kernel::CommandRegistry,
     protocol::{EngineError, Result},
     utils::json::{array_of, opt_str, str_of},
-    workspace::config::load_config,
+    workspace::{config::load_config, paths::data_dir},
 };
 
 /// What a session keeps: runtime variables (later pairs win) and the environment it selected.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Layer {
     variables: Vec<(String, String)>,
     environment_id: Option<String>,
@@ -34,6 +36,70 @@ struct Layer {
 
 /// By workspace id and session name; the default session's name is empty.
 static LAYERS: LazyLock<Mutex<HashMap<(String, String), Layer>>> = LazyLock::new(Default::default);
+
+/// The workspaces whose kept layers were read from disk since the engine started.
+static LOADED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+fn layers_file(ws_id: &str) -> std::path::PathBuf {
+    data_dir().join("sessions").join(format!("{ws_id}.json"))
+}
+
+/// Run `work` on the layer of `key`, reading the workspace's kept layers first if this engine has not yet,
+/// and writing them back afterwards when `writes` and the workspace keeps them.
+fn with_layer<T>(key: &(String, String), writes: bool, work: impl FnOnce(&mut Option<Layer>) -> T) -> T {
+    let ws_id = &key.0;
+    let mut layers = LAYERS.lock();
+    if LOADED.lock().insert(ws_id.clone()) && !crate::cookies::clears_on_restart(ws_id) {
+        let kept: Value = std::fs::read_to_string(layers_file(ws_id))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        for (name, layer) in kept.as_object().into_iter().flatten() {
+            let variables = array_of(layer, "variables")
+                .iter()
+                .filter_map(|pair| Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string())))
+                .collect();
+            let environment_id = opt_str(layer, "environmentId").map(str::to_string);
+            layers.entry((ws_id.clone(), name.clone())).or_insert(Layer { variables, environment_id });
+        }
+    }
+    let mut slot = layers.get(key).cloned();
+    let out = work(&mut slot);
+    if writes {
+        match slot {
+            Some(layer) => layers.insert(key.clone(), layer),
+            None => layers.remove(key),
+        };
+        let file = layers_file(ws_id);
+        if crate::cookies::clears_on_restart(ws_id) {
+            let _ = std::fs::remove_file(file);
+        } else {
+            let kept: serde_json::Map<String, Value> = layers
+                .iter()
+                .filter(|((ws, _), _)| ws == ws_id)
+                .map(|((_, name), layer)| {
+                    let variables: Vec<Value> = layer.variables.iter().map(|(k, v)| json!([k, v])).collect();
+                    (name.clone(), json!({ "variables": variables, "environmentId": layer.environment_id }))
+                })
+                .collect();
+            let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+            let _ = std::fs::write(file, Value::Object(kept).to_string());
+        }
+    }
+    out
+}
+
+/// Write the workspace's layers again, or delete their file, after it was told to keep or to clear its cookies
+/// on restart.
+pub fn keep_changed(ws_id: &str) {
+    with_layer(&(ws_id.to_string(), String::new()), true, |_| ());
+}
+
+/// Forget the layers held in memory, so a new data root (a test's scratch store) starts without them.
+pub fn forget_all() {
+    LAYERS.lock().clear();
+    LOADED.lock().clear();
+}
 
 tokio::task_local! {
     /// The workspace and the name of the session the running command belongs to.
@@ -65,16 +131,17 @@ fn set(layer: &mut Layer, set: &[(String, String)], removed: &[String]) {
 /// Run `work` as a command of session `name` (empty: the default one) in workspace `ws_id`.
 pub async fn enter<F: Future>(ws_id: &str, name: &str, work: F) -> F::Output {
     let key = (ws_id.to_string(), name.to_string());
-    let (variables, environment_id) = {
-        let layers = LAYERS.lock();
-        layers.get(&key).map(|l| (l.variables.clone(), l.environment_id.clone())).unwrap_or_default()
-    };
+    let (variables, environment_id) =
+        with_layer(&key, false, |slot| slot.as_ref().map(|l| (l.variables.clone(), l.environment_id.clone())))
+            .unwrap_or_default();
     let changes = (!name.is_empty()).then(|| Arc::new(Mutex::new(VariableChanges::default())));
     let scope = VariableScope { variables, environment_id, changes: changes.clone() };
     let out = CURRENT.scope(key.clone(), with_variable_scope(scope, work)).await;
     if let Some(changes) = changes {
         let done = std::mem::take(&mut *changes.lock());
-        set(LAYERS.lock().entry(key).or_default(), &done.set, &done.removed);
+        if !done.set.is_empty() || !done.removed.is_empty() {
+            with_layer(&key, true, |slot| set(slot.get_or_insert_default(), &done.set, &done.removed));
+        }
     }
     out
 }
@@ -98,7 +165,7 @@ pub fn select_environment(id: Option<&str>) -> bool {
     if name.is_empty() {
         return false;
     }
-    LAYERS.lock().entry((ws_id, name)).or_default().environment_id = id.map(str::to_string);
+    with_layer(&(ws_id, name), true, |slot| slot.get_or_insert_default().environment_id = id.map(str::to_string));
     true
 }
 
@@ -109,14 +176,14 @@ fn this() -> Result<(String, String)> {
     })
 }
 
-fn layer_of<T>(work: impl FnOnce(&mut Layer) -> T) -> Result<T> {
-    Ok(work(LAYERS.lock().entry(this()?).or_default()))
+fn layer_of<T>(writes: bool, work: impl FnOnce(&mut Layer) -> T) -> Result<T> {
+    Ok(with_layer(&this()?, writes, |slot| work(slot.get_or_insert_default())))
 }
 
 pub fn register(registry: &mut CommandRegistry) {
     registry.register_sync("session.get", |_, _| {
         let (ws_id, name) = this()?;
-        let (variables, environment_id) = layer_of(|l| (l.variables.clone(), l.environment_id.clone()))?;
+        let (variables, environment_id) = layer_of(false, |l| (l.variables.clone(), l.environment_id.clone()))?;
         let variables: Vec<Value> =
             variables.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect();
         let domains = (!name.is_empty()).then(|| crate::cookies::domain_count(&ws_id));
@@ -130,14 +197,14 @@ pub fn register(registry: &mut CommandRegistry) {
             .flatten()
             .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
             .collect();
-        layer_of(|l| set(l, &pairs, &[]))?;
+        layer_of(true, |l| set(l, &pairs, &[]))?;
         Ok(json!({ "ok": true, "count": pairs.len() }))
     });
     registry.register_sync("session.clearVariables", |params, _| {
         let keys: Vec<String> =
             array_of(&params, "keys").iter().filter_map(|k| k.as_str().map(str::to_string)).collect();
         let all = params.get("keys").is_none();
-        let cleared = layer_of(|l| {
+        let cleared = layer_of(true, |l| {
             let before = l.variables.len();
             l.variables.retain(|(key, _)| !all && !keys.contains(key));
             before - l.variables.len()
@@ -146,7 +213,7 @@ pub fn register(registry: &mut CommandRegistry) {
     });
     registry.register_sync("session.reset", |_, _| {
         let (ws_id, name) = this()?;
-        LAYERS.lock().remove(&(ws_id.clone(), name.clone()));
+        with_layer(&(ws_id.clone(), name.clone()), true, |slot| *slot = None);
         if !name.is_empty() {
             crate::cookies::reset_session(&ws_id, &name);
         }
