@@ -22,6 +22,8 @@ call_tool. There is no tool that deletes, reads a secret, signs in or stops the 
 
 Options
   --session <name>     Work in a named session: its own cookies, variables and environment (or BIFURC_SESSION)
+  -w, --workspace <id|name>
+                       The workspace every tool acts on (or BIFURC_WORKSPACE). Default: the app's active one
   --data-dir <path>    Default: the desktop app's data directory (or BIFURC_DATA_DIR)
   --no-start           Fail instead of starting an engine when none is running
   --all-tools          List every tool instead of the everyday ones and search_tools, for a host that

@@ -17,6 +17,9 @@ pub struct Settings {
     pub no_start: bool,
     /// `--session`: the named session every tool call works in (else `BIFURC_SESSION`, which the CLI reads itself).
     pub session: Option<String>,
+    /// `--workspace`: the workspace (id or name) every tool call acts on (else `BIFURC_WORKSPACE`, which the CLI
+    /// reads itself, else the active one).
+    pub workspace: Option<String>,
     /// The value of `BIFURC_DATA_DIR`.
     pub env_data_dir: Option<OsString>,
 }
@@ -146,6 +149,12 @@ pub fn run(tool: &Tool, arguments: &Map<String, Value>, settings: &Settings) -> 
     }
     if let Some(name) = &settings.session {
         ours.extend(["--session".to_string(), name.clone()]);
+    }
+    // A call that names its own workspace keeps it.
+    if let Some(workspace) = &settings.workspace
+        && !line.iter().take_while(|word| *word != "--").any(|word| word == "--workspace")
+    {
+        ours.extend(["--workspace".to_string(), workspace.clone()]);
     }
     if settings.no_start {
         ours.push("--no-start".to_string());
@@ -694,6 +703,7 @@ mod tests {
             data_dir: Some(dir.path().to_string_lossy().into_owned()),
             no_start: true,
             session: None,
+            workspace: None,
             env_data_dir: None,
         };
         let overview = run(&tool("help"), &Map::new(), &settings);
@@ -724,6 +734,7 @@ mod tests {
             data_dir: Some(dir.path().to_string_lossy().into_owned()),
             no_start: true,
             session: None,
+            workspace: None,
             env_data_dir: None,
         };
         for (name, arguments) in examples() {
@@ -745,6 +756,7 @@ mod tests {
             data_dir: Some(dir.path().to_string_lossy().into_owned()),
             no_start: true,
             session: None,
+            workspace: None,
             env_data_dir: None,
         };
         let arguments = json!({"type": "rest", "url": "http://x", "query": "{a}"});

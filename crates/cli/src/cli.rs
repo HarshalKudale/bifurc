@@ -108,7 +108,7 @@ fn context<'a>(args: &'a ParsedArgs, data_dir: &'a Path) -> Context<'a> {
             connect_or_start(data_dir, session.as_deref())
         }
     });
-    Context::new(args, connector)
+    Context::new(args, connector).with_env_workspace(std::env::var("BIFURC_WORKSPACE").ok())
 }
 
 /// Run the command in `args` and return the text to print. A command that reports as it goes writes those

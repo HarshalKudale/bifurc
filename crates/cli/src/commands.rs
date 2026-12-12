@@ -23,12 +23,95 @@ pub struct Context<'a> {
     pub(crate) raw: Option<Vec<u8>>,
     connector: Connector<'a>,
     engine: Option<Box<dyn Engine>>,
+    /// `BIFURC_WORKSPACE`: the workspace of a command that gives no `--workspace`.
+    env_workspace: Option<String>,
+    /// The workspace `--workspace` or `BIFURC_WORKSPACE` names, once looked up.
+    picked: Option<Option<(String, WorkspaceSource)>>,
+}
+
+/// What picked the workspace a command acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceSource {
+    /// `--workspace` (`-w`) on the command line.
+    Flag,
+    /// The `BIFURC_WORKSPACE` environment variable.
+    Env,
+    /// Neither: the engine's active workspace, the one the desktop app shows.
+    Active,
+}
+
+impl WorkspaceSource {
+    /// How `status` and errors name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            WorkspaceSource::Flag => "--workspace",
+            WorkspaceSource::Env => "BIFURC_WORKSPACE",
+            WorkspaceSource::Active => "active",
+        }
+    }
 }
 
 impl<'a> Context<'a> {
     /// A context whose session is opened by `connector` on first use.
     pub fn new(args: &'a ParsedArgs, connector: Connector<'a>) -> Self {
-        Self { args, json: args.has("json"), raw: None, connector, engine: None }
+        Self { args, json: args.has("json"), raw: None, connector, engine: None, env_workspace: None, picked: None }
+    }
+
+    /// This context with `BIFURC_WORKSPACE` set to `value` (empty counts as unset).
+    pub fn with_env_workspace(mut self, value: Option<String>) -> Self {
+        self.set_env_workspace(value);
+        self
+    }
+
+    pub(crate) fn set_env_workspace(&mut self, value: Option<String>) {
+        self.env_workspace = value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        self.picked = None;
+    }
+
+    /// The workspace `--workspace`, else `BIFURC_WORKSPACE`, names, as its id, with what named it; `None` when
+    /// neither is given. Either may give an id or a name (any case, or a unique start of one). A name that
+    /// matches no workspace is not-found (exit 3), never an empty answer from a workspace that does not exist.
+    pub(crate) fn named_workspace(&mut self) -> Result<Option<(String, WorkspaceSource)>> {
+        if let Some(done) = &self.picked {
+            return Ok(done.clone());
+        }
+        let named = match (self.args.flag("workspace"), &self.env_workspace) {
+            (Some(flag), _) => Some((flag.trim().to_string(), WorkspaceSource::Flag)),
+            (None, Some(env)) => Some((env.clone(), WorkspaceSource::Env)),
+            (None, None) => None,
+        };
+        let picked = match named {
+            None => None,
+            Some((wanted, source)) => {
+                if wanted.is_empty() {
+                    return Err(CliError::usage(
+                        "--workspace needs a workspace id or name (see: bifurc workspaces list)",
+                    ));
+                }
+                let (rows, _) = workspace_rows(self)?;
+                let id = find_one(&rows, &wanted, &["name"], "workspace", "workspaces")
+                    .map(id_of)
+                    .map_err(|err| from_source(err, source))?;
+                Some((id, source))
+            }
+        };
+        self.picked = Some(picked.clone());
+        Ok(picked)
+    }
+
+    /// Refuse a command that can only act on the active workspace when `--workspace` or `BIFURC_WORKSPACE`
+    /// names another. `refusal` is the command's own reason; naming the active one is fine.
+    pub(crate) fn active_only(&mut self, refusal: impl FnOnce() -> String) -> Result<()> {
+        let Some((id, source)) = self.named_workspace()? else { return Ok(()) };
+        let (rows, active) = workspace_rows(self)?;
+        if active.as_str() == Some(id.as_str()) {
+            return Ok(());
+        }
+        let name = rows.iter().find(|w| id_of(w) == id).map_or(id.clone(), |w| js_template(w.get("name")));
+        Err(CliError::msg(match source {
+            WorkspaceSource::Env => format!("{} (BIFURC_WORKSPACE names {name}, not the active one)", refusal()),
+            _ => refusal(),
+        }))
     }
 
     /// The engine session, opened if this is the first use.
@@ -127,13 +210,31 @@ pub(crate) fn with_field(row: &Value, key: &str, value: Value) -> Value {
     Value::Object(map)
 }
 
-/// The workspace a command acts on: `--workspace`, else the engine's active one.
+/// The workspace a command acts on: `--workspace`, else `BIFURC_WORKSPACE`, else the engine's active one.
 pub(crate) fn workspace_id(ctx: &mut Context) -> Result<String> {
-    if let Some(explicit) = ctx.args.flag("workspace") {
-        return Ok(explicit.to_string());
+    Ok(workspace_and_source(ctx)?.0)
+}
+
+/// [`workspace_id`] with what picked it.
+pub(crate) fn workspace_and_source(ctx: &mut Context) -> Result<(String, WorkspaceSource)> {
+    if let Some(named) = ctx.named_workspace()? {
+        return Ok(named);
     }
     let config = ctx.request("config.get", json!({}))?;
-    Ok(js_template(config.get("activeWorkspaceId")))
+    Ok((js_template(config.get("activeWorkspaceId")), WorkspaceSource::Active))
+}
+
+/// A lookup error of the workspace `BIFURC_WORKSPACE` names, saying so, since the command line does not show it.
+fn from_source(err: CliError, source: WorkspaceSource) -> CliError {
+    if source != WorkspaceSource::Env {
+        return err;
+    }
+    let prefix = "BIFURC_WORKSPACE: ";
+    match err {
+        CliError::Exit(code, message) => CliError::Exit(code, format!("{prefix}{message}")),
+        CliError::Message(message) => CliError::Message(format!("{prefix}{message}")),
+        other => other,
+    }
 }
 
 /// The entities of `kind` in `workspace`, as their files hold them.
@@ -326,8 +427,11 @@ pub fn workspaces(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
         }
         "show" => {
             ctx.accept(&[], 1)?;
-            let (rows, active) = workspace_rows(ctx)?;
-            let wanted = ctx.args.positional(2).map(str::to_string).unwrap_or_else(|| js_template(Some(&active)));
+            let wanted = match ctx.args.positional(2) {
+                Some(named) => named.to_string(),
+                None => workspace_id(ctx)?,
+            };
+            let (rows, _) = workspace_rows(ctx)?;
             let workspace = find_one(&rows, &wanted, &["name"], "workspace", "workspaces")?;
             Ok(ctx.print(workspace, || json(workspace)))
         }
@@ -478,9 +582,22 @@ pub fn env(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
     let config = ctx.request("config.get", json!({}))?;
     let active_workspace = config.get("activeWorkspaceId").cloned().unwrap_or(Value::Null);
     let active_environment = config.get("activeEnvironmentId").cloned().unwrap_or(Value::Null);
-    let workspace =
-        ctx.args.flag("workspace").map(str::to_string).unwrap_or_else(|| js_template(Some(&active_workspace)));
+    let workspace = match ctx.named_workspace()? {
+        Some((id, _)) => id,
+        None => js_template(Some(&active_workspace)),
+    };
     let selectable = Value::String(workspace.clone()) == active_workspace;
+    // Another workspace keeps its own selection, which a send there uses; only the active one's can be changed.
+    let selected = if selectable {
+        active_environment.clone()
+    } else {
+        config
+            .get("workspaces")
+            .and_then(Value::as_array)
+            .and_then(|all| all.iter().find(|w| w.get("id").and_then(Value::as_str) == Some(workspace.as_str())))
+            .and_then(|w| w.get("activeEnvironmentId").cloned())
+            .unwrap_or(Value::Null)
+    };
     match sub.unwrap_or("list") {
         "list" => {
             let response = ctx.request("entity.list", json!({ "workspaceId": workspace, "kind": "environments" }))?;
@@ -490,7 +607,7 @@ pub fn env(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                     let id = e.get("id");
                     let active = if id.and_then(Value::as_str) == Some("__global__") {
                         "base"
-                    } else if selectable && id == Some(&active_environment) {
+                    } else if !selected.is_null() && id == Some(&selected) {
                         "*"
                     } else {
                         ""
@@ -503,8 +620,9 @@ pub fn env(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
         }
         "use" => {
             if !selectable {
+                let named = if ctx.args.has("workspace") { "--workspace" } else { "BIFURC_WORKSPACE" };
                 return Err(CliError::msg(format!(
-                    "Environments are selected for the active workspace; run: bifurc workspaces use {workspace}"
+                    "Environments are selected for the active workspace, and {named} names another; run: bifurc workspaces use {workspace}"
                 )));
             }
             let want = need(ctx.args.positional(2), "environment id or name")?;
@@ -568,16 +686,47 @@ pub fn status(ctx: &mut Context) -> Result<String> {
     ctx.accept_top(&[], 0)?;
     let info = ctx.engine()?.info().clone();
     let server = ctx.request("server.status", json!({})).ok();
-    let config = ctx.request("config.get", json!({})).ok();
+    let mut config = ctx.request("config.get", json!({})).ok();
     let active_id = config.as_ref().and_then(|c| c.get("activeWorkspaceId")).cloned().unwrap_or(Value::Null);
-    let active = config
-        .as_ref()
-        .and_then(|c| c.get("workspaces").and_then(Value::as_array))
-        .and_then(|all| all.iter().find(|w| w.get("id") == Some(&active_id)))
-        .cloned()
-        .unwrap_or(active_id.clone());
-    let workspace = json!({ "workspaceId": active_id });
-    let capture = ctx.request("capture.list", json!({ "workspaceId": active_id, "summary": true, "last": 0 })).ok();
+    let row_of = |config: &Option<Value>, id: &Value| {
+        config
+            .as_ref()
+            .and_then(|c| c.get("workspaces").and_then(Value::as_array))
+            .and_then(|all| all.iter().find(|w| w.get("id") == Some(id)))
+            .cloned()
+            .unwrap_or(id.clone())
+    };
+    let active = row_of(&config, &active_id);
+    // The workspace this command line acts on: a bad `--workspace` or `BIFURC_WORKSPACE` fails here.
+    let (chosen_id, source) = match ctx.named_workspace()? {
+        Some((id, source)) => (json!(id), source),
+        None => (active_id.clone(), WorkspaceSource::Active),
+    };
+    let chosen = row_of(&config, &chosen_id);
+    // `config.get` holds the active workspace's environments; another one's are read from its files.
+    if chosen_id != active_id
+        && let Some(config) = config.as_mut()
+    {
+        let scope = json!({ "workspaceId": chosen_id, "kind": "environments" });
+        let environments = ctx.request("entity.list", scope).ok();
+        config["activeEnvironmentId"] = chosen.get("activeEnvironmentId").cloned().unwrap_or(Value::Null);
+        config["environments"] = environments.as_ref().map_or(Value::Null, |r| Value::Array(entities(r)));
+    }
+    // Whether a mock is on is not in its file nor in `config.get`: each one's load says.
+    if let Some(config) = config.as_mut()
+        && let Ok(listed) = ctx.request("entity.list", json!({ "workspaceId": chosen_id, "kind": "mocks" }))
+    {
+        let mut states = Vec::new();
+        for mock in entities(&listed) {
+            let load = json!({ "workspaceId": chosen_id, "kind": "mocks", "id": id_of(&mock) });
+            let enabled =
+                ctx.request("entity.load", load).ok().is_some_and(|got| got["entity"]["enabled"] == json!(true));
+            states.push(json!({ "enabled": enabled }));
+        }
+        config["mocks"] = Value::Array(states);
+    }
+    let workspace = json!({ "workspaceId": chosen_id });
+    let capture = ctx.request("capture.list", json!({ "workspaceId": chosen_id, "summary": true, "last": 0 })).ok();
     let cookies = ctx.request("cookies.list", workspace).ok();
     let mock_servers = ctx.request("mocks.serveStatus", json!({})).ok();
     let mail = ctx.request("mail.status", json!({})).ok();
@@ -602,13 +751,18 @@ pub fn status(ctx: &mut Context) -> Result<String> {
     // In a named session the environment is the session's own, when it chose one.
     let session = crate::session::session_name(ctx.args)?;
     if session.is_some()
-        && let Ok(own) = ctx.request("session.get", json!({ "workspaceId": active_id }))
+        && let Ok(own) = ctx.request("session.get", json!({ "workspaceId": chosen_id }))
         && let Some(id) = own["environmentId"].as_str()
         && let Some(config) = parts.config.as_mut()
     {
         config["activeEnvironmentId"] = json!(id);
     }
-    let mut value = json!({ "engine": info.raw, "server": parts.server, "activeWorkspace": active });
+    let mut value = json!({
+        "engine": info.raw,
+        "server": parts.server,
+        "workspace": with_field(&chosen, "source", json!(source.label())),
+        "activeWorkspace": active,
+    });
     value["session"] = session.as_ref().map_or(Value::Null, |name| json!(name));
     value["environment"] = parts.environment().map_or(Value::Null, |name| json!(name));
     value["mocks"] = parts.mocks().map_or(Value::Null, |n| json!(n));
@@ -623,7 +777,21 @@ pub fn status(ctx: &mut Context) -> Result<String> {
     value["faults"] = parts.faults.as_ref().map_or(Value::Null, |f| f["faults"].clone());
     value["approvals"] = parts.approvals.as_ref().map_or(Value::Null, |a| a["pending"].clone());
     Ok(ctx.print(&value, || {
-        let text = describe_status(&info, &active, &parts);
+        let text = describe_status(&info, &chosen, &parts);
+        // Say what picked the workspace when it was not the app's, and the app's when they differ.
+        let text = match source {
+            WorkspaceSource::Active => text,
+            _ => {
+                let name = |w: &Value| js_template(w.get("name").or(Some(w)));
+                let picked = format!("workspace {}", name(&chosen));
+                let note = if chosen_id == active_id {
+                    format!("{picked} (from {})", source.label())
+                } else {
+                    format!("{picked} (from {}; the app's active one is {})", source.label(), name(&active))
+                };
+                text.replacen(&picked, &note, 1)
+            }
+        };
         match (&session, text.split_once('\n')) {
             (None, _) => text,
             (Some(name), Some((first, rest))) => format!("{first} · session {name}\n{rest}"),
@@ -637,7 +805,7 @@ mod tests {
     use super::*;
     use crate::{
         args::parse_args,
-        testing::{config, run, sub},
+        testing::{config, payloads, run, sub},
     };
 
     fn envs() -> Value {
@@ -646,6 +814,74 @@ mod tests {
             {"id": "e1", "name": "Dev", "variables": []},
             {"id": "e2", "name": "Prod", "variables": [{"k": "a"}, {"k": "b"}]},
         ]})
+    }
+
+    /// The workspace a command line acts on, with `BIFURC_WORKSPACE` set to `env`.
+    fn picked(argv: &[&str], env: Option<&str>) -> (Result<String>, Vec<(String, Value)>) {
+        run(argv, vec![("config.get", Ok(config()))], |c| {
+            c.set_env_workspace(env.map(str::to_string));
+            let (id, source) = workspace_and_source(c)?;
+            Ok(format!("{id} {}", source.label()))
+        })
+    }
+
+    #[test]
+    fn the_workspace_is_the_flag_then_the_environment_variable_then_the_active_one() {
+        assert_eq!(picked(&["requests", "list"], None).0.unwrap(), "w1 active");
+        assert_eq!(picked(&["requests", "list"], Some("Other")).0.unwrap(), "w2 BIFURC_WORKSPACE");
+        assert_eq!(picked(&["requests", "list"], Some("  ")).0.unwrap(), "w1 active");
+        assert_eq!(picked(&["requests", "list", "-w", "w1"], Some("Other")).0.unwrap(), "w1 --workspace");
+    }
+
+    #[test]
+    fn a_workspace_is_named_by_id_name_any_case_or_a_unique_start() {
+        for wanted in ["w2", "Other", "other", "oth"] {
+            assert_eq!(picked(&["requests", "list", "-w", wanted], None).0.unwrap(), "w2 --workspace", "{wanted}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_workspace_is_not_found_and_says_where_it_was_named() {
+        let err = picked(&["requests", "list", "-w", "Toy"], None).0.unwrap_err();
+        assert_eq!(err, CliError::not_found("no workspace \"Toy\" (see: bifurc workspaces list)"));
+        let err = picked(&["requests", "list"], Some("Toy")).0.unwrap_err();
+        assert_eq!(err, CliError::not_found("BIFURC_WORKSPACE: no workspace \"Toy\" (see: bifurc workspaces list)"));
+        assert_eq!(err.code(), 3);
+    }
+
+    #[test]
+    fn status_says_what_picked_the_workspace() {
+        let answers = || vec![("config.get", Ok(config())), ("entity.list", Ok(json!({"entities": []})))];
+        let (out, _) = run(&["status"], answers(), status);
+        let first = out.unwrap().lines().next().unwrap().to_string();
+        assert!(first.contains("workspace Default") && !first.contains("from"), "{first}");
+
+        let (out, calls) = run(&["status", "-w", "other"], answers(), status);
+        let first = out.unwrap().lines().next().unwrap().to_string();
+        assert!(first.contains("workspace Other (from --workspace; the app's active one is Default)"), "{first}");
+        assert_eq!(payloads(&calls, "cookies.list"), [json!({"workspaceId": "w2"})]);
+
+        let (out, _) = run(&["status", "--json"], answers(), |c| {
+            c.set_env_workspace(Some("default".into()));
+            status(c)
+        });
+        let value: Value = serde_json::from_str(&out.unwrap()).unwrap();
+        assert_eq!(value["workspace"], json!({"id": "w1", "name": "Default", "source": "BIFURC_WORKSPACE"}));
+        assert_eq!(value["activeWorkspace"]["id"], "w1");
+    }
+
+    #[test]
+    fn status_counts_the_mocks_that_are_on_in_the_picked_workspace() {
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("entity.list:mocks", Ok(json!({"entities": [{"id": "m1"}, {"id": "m2"}]}))),
+            ("entity.list", Ok(json!({"entities": []}))),
+            ("entity.load:mocks:m1", Ok(json!({"ok": true, "entity": {"id": "m1", "enabled": true}}))),
+            ("entity.load:mocks:m2", Ok(json!({"ok": true, "entity": {"id": "m2", "enabled": false}}))),
+        ];
+        let (out, calls) = run(&["status", "-w", "Other"], answers, status);
+        assert!(out.unwrap().contains("mocks 1 on"));
+        assert_eq!(payloads(&calls, "entity.load")[0], json!({"workspaceId": "w2", "kind": "mocks", "id": "m1"}));
     }
 
     #[test]
@@ -851,7 +1087,7 @@ mod tests {
         let answers = vec![("config.get", Ok(config())), ("entity.list", Ok(envs()))];
         let (out, calls) = run(&argv, answers, |c| env(c, sub(&argv)));
         assert!(!out.unwrap().contains('*'));
-        assert_eq!(calls[1].1["workspaceId"], "w2");
+        assert_eq!(calls[2].1["workspaceId"], "w2");
     }
 
     #[test]
@@ -893,7 +1129,9 @@ mod tests {
         let (out, _) = run(&argv, list(), |c| env(c, sub(&argv)));
         assert_eq!(
             out.unwrap_err(),
-            CliError::msg("Environments are selected for the active workspace; run: bifurc workspaces use w2")
+            CliError::msg(
+                "Environments are selected for the active workspace, and --workspace names another; run: bifurc workspaces use w2"
+            )
         );
 
         let argv = ["env", "use"];
