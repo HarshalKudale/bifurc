@@ -388,8 +388,8 @@ A health check is a URL, with {{variables}}, that answers or does not.
 const FLOWS: &str = "Usage: bifurc flows <verb>
 
 A flow is a saved graph of nodes: each node's output is the next one's input. A straight line of requests
-is written as steps (create --steps); any graph as JSON (create, update). validate names every problem and
-the ports of each node.
+is written as steps (create --steps); any graph as JSON (create, update). validate prints `ok` or one line
+per problem (exit 1); --json adds the ports of each node.
 
 Steps (YAML or JSON), compiled into the graph; `flows show` prints a line flow back as steps
   name: Checkout happy path
@@ -450,10 +450,11 @@ The JSON of a flow
   (what an earlier node did), {{flow.<input>}} (an input of the run) and {{variables}} of the environment.
 
   list
-  create --steps <file|-> [--name <text>] [--folder <path>]
+  create --steps <file|-> [--name <text>] [--folder <path>] [--update]
                                          Compile a step file into a new flow (`-` reads stdin); prints one line
                                          per step, then `saved flow \"Checkout\" · 4 steps`. A problem (exit 2
-                                         for a bad step, 3 for an unknown request) saves nothing.
+                                         for a bad step, 3 for an unknown request) saves nothing. A flow of that
+                                         name is refused; --update replaces its steps (safe to rerun).
   update <id|name> --steps <file> [--name <text>]
                                          Compile the file again into that flow, keeping its id and inputs
   show <id|name> [--steps]               Inputs with their defaults, a line flow as steps

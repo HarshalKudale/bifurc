@@ -1070,6 +1070,20 @@ pub fn run(ctx: &mut Context, verb: &Verb) -> Result<String> {
             format!("{what} {thing} {name} ({id})")
         });
     }
+    // A check is one line when it passes and a line per problem when not (exit 1); --json has the whole graph.
+    if command == "flows validate" && !ctx.json {
+        let problems = response.get("problems").and_then(Value::as_array).cloned().unwrap_or_default();
+        if problems.is_empty() && response.get("ok") != Some(&json!(false)) {
+            let nodes = response.get("nodes").and_then(Value::as_object).map_or(0, |n| n.len());
+            return Ok(format!("ok · {nodes} nodes, no problems"));
+        }
+        let lines: Vec<String> = problems.iter().map(|p| format!("✗ {}", js_template(p.get("message")))).collect();
+        return Err(CliError::Failed(if lines.is_empty() {
+            "✗ the flow has problems".into()
+        } else {
+            lines.join("\n")
+        }));
+    }
     Ok(ctx.print(&response, || json(&response)))
 }
 
@@ -1330,8 +1344,17 @@ mod tests {
             ("entity.list", Ok(json!({"entities": [{"id": "f1", "name": "F"}]}))),
             ("flow.validate", Ok(problems.clone())),
         ];
-        let (out, calls) = go(&["flows", "validate", "F"], answers);
+        let (out, calls) = go(&["flows", "validate", "F"], answers.clone());
+        assert_eq!(out.unwrap_err(), CliError::Failed("✗ no start node".into()));
+        let (out, _) = go(&["flows", "validate", "F", "--json"], answers);
         assert_eq!(serde_json::from_str::<Value>(&out.unwrap()).unwrap(), problems);
+        let fine = json!({"ok": true, "problems": [], "nodes": {"start": {}, "s1": {}}});
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("entity.list", Ok(json!({"entities": [{"id": "f1", "name": "F"}]}))),
+            ("flow.validate", Ok(fine)),
+        ];
+        assert_eq!(go(&["flows", "validate", "F"], answers).0.unwrap(), "ok · 2 nodes, no problems");
         assert_eq!(payloads(&calls, "flow.validate"), [json!({"workspaceId": "w1", "id": "f1"})]);
     }
 

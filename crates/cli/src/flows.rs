@@ -142,7 +142,10 @@ fn steps_text(source: &str) -> Result<String> {
 pub fn from_steps(ctx: &mut Context, verb: &str) -> Result<String> {
     let args = ctx.args;
     let update = verb == "update";
-    ctx.accept(if update { &["steps", "name", "force"] } else { &["steps", "name", "folder"] }, usize::from(update))?;
+    ctx.accept(
+        if update { &["steps", "name", "force"] } else { &["steps", "name", "folder", "update"] },
+        usize::from(update),
+    )?;
     let source = need(args.flag("steps"), "--steps")?;
     let wanted = if update { Some(need(args.positional(2), "flow id or name")?) } else { None };
     let text = steps_text(&source)?;
@@ -166,6 +169,24 @@ pub fn from_steps(ctx: &mut Context, verb: &str) -> Result<String> {
         return Err(if wrong { CliError::usage(message) } else { CliError::not_found(message) });
     }
     let mut flow = answer.get("flow").cloned().unwrap_or(Value::Null);
+    // Running the same `create --steps` again replaces the flow of that name with --update, and is refused
+    // without it, rather than leave two flows of one name.
+    let mut update = update;
+    if !update {
+        let name = js_template(flow.get("name"));
+        let all = list_entities(ctx, &workspace, "flows").unwrap_or_default();
+        if let Some(same) = all.iter().find(|f| f.get("name").and_then(Value::as_str) == Some(name.as_str())) {
+            if !args.has("update") {
+                return Err(CliError::usage(format!(
+                    "flow \"{name}\" exists — add --update to replace its steps (or: bifurc flows run \"{name}\")"
+                )));
+            }
+            let id = js_template(same.get("id"));
+            let loaded = ctx.request("entity.load", json!({ "workspaceId": workspace, "kind": "flows", "id": id }))?;
+            stored = loaded.get("entity").cloned().unwrap_or(Value::Null);
+            update = true;
+        }
+    }
     let id = if update {
         let mut entity = stored;
         for key in ["name", "nodes", "edges"] {
@@ -192,7 +213,8 @@ pub fn from_steps(ctx: &mut Context, verb: &str) -> Result<String> {
         .map(|steps| steps.iter().map(|s| js_template(Some(s))).collect())
         .unwrap_or_default();
     let name = js_template(flow.get("name"));
-    let saved = format!("saved flow \"{name}\" · {} step{}", steps.len(), if steps.len() == 1 { "" } else { "s" });
+    let done = if update { "updated" } else { "saved" };
+    let saved = format!("{done} flow \"{name}\" · {} step{}", steps.len(), if steps.len() == 1 { "" } else { "s" });
     let report = json!({ "id": id, "name": name, "steps": steps });
     Ok(ctx.print(&report, || steps.iter().cloned().chain([saved.clone()]).collect::<Vec<_>>().join("\n")))
 }
@@ -747,12 +769,38 @@ mod tests {
     }
 
     #[test]
+    fn creating_the_same_flow_again_is_refused_unless_update_replaces_it() {
+        let existing = json!({"entities": [{"id": "f1", "name": "Checkout happy path"}]});
+        let answers = |extra: Vec<Answer>| {
+            let mut all: Vec<Answer> = vec![
+                ("config.get", Ok(config())),
+                ("flow.fromSteps", Ok(compiled())),
+                ("entity.list", Ok(existing.clone())),
+            ];
+            all.extend(extra);
+            all
+        };
+        let (out, calls) = run(&["flows", "create", "--steps", STEPS], answers(vec![]), |c| from_steps(c, "create"));
+        assert_eq!(out.unwrap_err().code(), 2);
+        assert!(payloads(&calls, "entity.create").is_empty());
+
+        let loaded = json!({"entity": {"id": "f1", "name": "Checkout happy path", "inputs": [{"name": "x"}]}});
+        let extra: Vec<Answer> = vec![("entity.load", Ok(loaded)), ("entity.update", Ok(json!({"ok": true})))];
+        let argv = ["flows", "create", "--steps", STEPS, "--update"];
+        let (out, calls) = run(&argv, answers(extra), |c| from_steps(c, "create"));
+        assert!(out.unwrap().ends_with("updated flow \"Checkout happy path\" · 2 steps"));
+        let updated = &payloads(&calls, "entity.update")[0];
+        assert_eq!((&updated["entity"]["id"], &updated["entity"]["inputs"][0]["name"]), (&json!("f1"), &json!("x")));
+        assert!(payloads(&calls, "entity.create").is_empty());
+    }
+
+    #[test]
     fn update_with_steps_keeps_the_flows_id_name_and_inputs() {
         let argv = ["flows", "update", "checkout", "--steps", STEPS];
         let mut answers = engine_with(json!([]), json!([]));
         answers.extend([("flow.fromSteps", Ok(compiled())), ("entity.update", Ok(json!({"ok": true})))]);
         let (out, calls) = run(&argv, answers, |c| from_steps(c, "update"));
-        assert!(out.unwrap().ends_with("saved flow \"Checkout happy path\" · 2 steps"));
+        assert!(out.unwrap().ends_with("updated flow \"Checkout happy path\" · 2 steps"));
         assert_eq!(payloads(&calls, "flow.fromSteps")[0]["name"], "Checkout");
         let updated = &payloads(&calls, "entity.update")[0];
         assert_eq!(updated["kind"], "flows");

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 /// Flags that take no value.
-const BOOLEAN_FLAGS: [&str; 43] = [
+const BOOLEAN_FLAGS: [&str; 44] = [
     "passthrough",
     "list",
     "mine",
@@ -31,6 +31,7 @@ const BOOLEAN_FLAGS: [&str; 43] = [
     "bail",
     "verbose",
     "fresh-session",
+    "update",
     "force",
     "examples",
     "healthy",
