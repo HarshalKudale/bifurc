@@ -278,10 +278,11 @@ pub fn select(value: &Value, path: &str) -> Result<Vec<Value>, String> {
             let found = run(value, &stages)?;
             // A bare word the body lacks, such as `tojson` or `@json`, is jq rather than a key.
             let bare = !path.trim_start().starts_with(['.', '[']);
-            if bare && found.iter().all(Value::is_null) {
-                if let Ok(jq) = crate::jq::run(value, path) {
-                    return Ok(jq);
-                }
+            if bare
+                && found.iter().all(Value::is_null)
+                && let Ok(jq) = crate::jq::run(value, path)
+            {
+                return Ok(jq);
             }
             Ok(found)
         }
