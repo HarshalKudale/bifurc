@@ -4,36 +4,30 @@ use crate::direct;
 
 /// The short overview, printed for `--help`, `help` and no command, and appended to an unknown-command error.
 pub const OVERVIEW: &str =
-    "bifurc: curl for agents. Call an API with curl's own arguments; bifurc keeps cookies (per host:port) and
-values between calls, prints one line per response, and --save names a call for a later session to repeat.
-This page covers most work; one more option: bifurc help <word> (help csrf), bifurc <group> <verb> --help.
+    "bifurc: curl for agents. curl's own arguments, plus cookies per host:port and values kept between calls;
+--save names a call so a later session repeats it. More: bifurc help <word>, bifurc <group> <verb> --help.
 
-Set up once per server (saved calls use {{baseUrl}}; --env picks it; passwords stay in env, masked)
+Set up a server once (saved calls use {{baseUrl}}; --env picks one; passwords stay masked)
   bifurc env create dev && bifurc env set dev baseUrl=http://127.0.0.1:8080 email=a@b.co password=pw && bifurc env use dev
 
-Call
+Call (prints 201 Created · 12ms · 40B json; --body prints the body, --select <jq> what jq picks)
   bifurc curl -X POST {{baseUrl}}/api/login -H 'Content-Type: application/json'
     -d '{\"email\":\"{{email}}\",\"password\":\"{{password}}\"}' --extract csrf=.csrfToken --save Login
   bifurc curl -X POST {{baseUrl}}/api/items -H 'X-CSRF-Token: {{csrf}}' -d '{\"name\":\"{{name}}\"}' --var name=x --save Add
-  Output: 201 Created · 12ms · 40B json. --body prints the body, --select <jq> what jq picks,
-  --expect-status 201 or --expect '.done == true' exit 1 when wrong. --extract name=<.path|header.x|cookie.x>
-  keeps a value as {{name}} (--save: every send, per env); --session alice: her own jar, values.
+  --extract keeps a value as {{name}} per env; --expect-status 201 exits 1 when wrong.
 
 Repeat (a later session starts here)
-  bifurc status    (environments, base URLs, logins, saved requests, mock servers); requests show Add: what
-    it sends and the line to send it. bifurc env auth dev --login Login after a 401/403
-  bifurc requests send Add --env staging --var name=x --body · --each name=a,b,c · --pages page (to the end)
+  bifurc status    (environments, logins, saved requests, mocks and the line that changes each)
+  bifurc requests send Add --env staging --var name=x --body · --each name=a,b,c · --pages page
+  After a 401/403: bifurc env auth dev --login Login
 
 Stub an API the app needs
   bifurc mocks create '/api/items/:id' --method GET -d '{\"id\":\"{{path.id}}\"}' --name Item
-  bifurc mocks serve --port 4010 --detach    (curl 127.0.0.1:4010/api/items/42 answers {\"id\":\"42\"})
-  bifurc mocks update Item -d '{\"id\":\"{{path.id}}\",\"n\":1}'   (changes only what is given; mocks list)
+  bifurc mocks serve --port 4010 --detach    (127.0.0.1:4010/api/items/42 answers {\"id\":\"42\"})
+  bifurc mocks update Item -d '{\"id\":\"{{path.id}}\",\"n\":1}'   (changes only what is given)
 
-Groups (help <group>): requests env mocks session cookies vars capture flows runner contract changes
-  wait status agent setup workspaces mappings rules folders health services logs port mail webhooks faults
-  record replay sync history export import vault account proxy settings tls engine update; all: help --all
-Options: -w <workspace>  --session <name>  --json. Exit: 0 ok, 1 check failed, 2 usage, 3 not found,
-  4 network, 5 no engine, 6 needs a person, 7 policy";
+Groups: requests env mocks curl session cookies vars capture flows runner wait status agent; all: help --all
+Options: -w <workspace>  --session <name>  --json. Exit: 0 ok, 1 check failed, 2 usage, 3 not found, 4 network";
 
 /// The full usage text, printed for `help --all`.
 pub const USAGE: &str = "Usage: bifurc <group> <verb> [arguments] [options]
@@ -1178,9 +1172,7 @@ pub fn group_usage_short(group: &str) -> Option<String> {
         out.extend(examples);
     }
     out.push(String::new());
-    out.push(format!(
-        "One verb in full: bifurc {name} <verb> --help · everything, with notes: bifurc {name} --help --long"
-    ));
+    out.push(format!("One verb in full: bifurc {name} <verb> --help"));
     Some(out.join("\n"))
 }
 
@@ -1230,10 +1222,7 @@ pub fn verb_usage(group: &str, verb: &str) -> Option<String> {
         return None;
     }
     let group = canonical_group(group);
-    Some(format!(
-        "Usage: bifurc {group} {verb} …\n\n{}\n\n(the whole group: bifurc {group} --help --long)",
-        rows.join("\n")
-    ))
+    Some(format!("Usage: bifurc {group} {verb} …\n\n{}", rows.join("\n")))
 }
 
 fn group_usage_of(group: &str, long: bool) -> Option<String> {
@@ -1580,7 +1569,6 @@ pub(crate) mod tests {
         groups.extend(direct::verbs().iter().map(|verb| verb.words[0]).filter(|group| *group != "update"));
         for group in groups {
             assert!(USAGE.contains(&format!("\n  {group} ")), "{group} is not in the overview");
-            assert!(words(OVERVIEW).contains(&group), "{group} is not in the short overview");
             let help = group_usage(group).unwrap_or_else(|| panic!("{group} has no help"));
             assert!(help.starts_with(&format!("Usage: bifurc {group} ")), "{group}");
         }
@@ -1608,7 +1596,7 @@ pub(crate) mod tests {
             mocks.contains("\n  update <id|name> [--url <pattern>]") && mocks.contains("[-d, --data <text>"),
             "{mocks}"
         );
-        assert!(mocks.contains("{{path.id}}") && mocks.ends_with("bifurc mocks --help --long"), "{mocks}");
+        assert!(mocks.contains("{{path.id}}") && mocks.ends_with("bifurc mocks <verb> --help"), "{mocks}");
         assert!(!mocks.contains("Scenarios:") && !mocks.contains("error500"), "{mocks}");
         let requests = group_usage_short("requests").unwrap();
         for wanted in [
