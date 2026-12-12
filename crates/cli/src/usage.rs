@@ -313,8 +313,9 @@ A request is named by its id, its name, a unique start of its name (get -> Get o
   send <id|name> [--type <type>]         Send a saved request; the engine resolves it and runs its scripts
   send [--type <type>] --url <url> <the options of create>
                                          Send a request that is not saved
-  --extract name=<path>                  After the send, keep the value at <path> of the JSON body (or `status`)
-                                         as the session's variable {{name}}; repeatable; exit 1 if it is absent
+  --extract name=<path>                  After the send, keep the value at <path> of the JSON body, or `status`,
+                                         `header.<name>` or `cookie.<name>` (a CSRF token), as the session's
+                                         variable {{name}}; repeatable; exit 1 if it is absent
   --fresh-session                        Send (rest) with an empty throwaway cookie jar
   --var KEY=VALUE                        Send with this variable ({{KEY}}) over the environment's; repeatable
   --env <id|name>                        Send with this environment instead of the selected one

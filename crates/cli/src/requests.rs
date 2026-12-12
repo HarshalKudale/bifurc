@@ -1777,6 +1777,21 @@ mod tests {
     }
 
     #[test]
+    fn extract_reads_a_response_header_or_a_cookie_the_response_sets() {
+        let headers = json!({"Content-Type": "application/json", "X-CSRF-Token": "t1",
+                             "Set-Cookie": "XSRF-TOKEN=c2; Path=/; SameSite=Lax"});
+        let (out, stored) = extract_with(
+            &["--extract", "csrf=header.x-csrf-token", "--extract", "xsrf=cookie.XSRF-TOKEN"],
+            reply(200, headers, b"{}", json!([])),
+        );
+        out.unwrap();
+        assert_eq!(stored, [json!({"variables": {"csrf": "t1", "xsrf": "c2"}})]);
+        let (out, _) = extract_with(&["--extract", "csrf=header.x-nope"], json_reply("{}"));
+        let Err(CliError::Failed(text)) = out else { panic!("{out:?}") };
+        assert!(text.contains("extract csrf: header.x-nope matched nothing"));
+    }
+
+    #[test]
     fn an_extract_path_that_finds_nothing_fails_with_a_reason() {
         let (out, stored) = extract_with(&["--extract", "id=.nope"], json_reply(r#"{"id":1}"#));
         let Err(CliError::Failed(text)) = out else { panic!("{out:?}") };
