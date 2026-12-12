@@ -186,7 +186,10 @@ fn dispatch(args: &ParsedArgs, data_dir: &Path, stdout: &mut dyn Write) -> Resul
         )),
         // A group that has only verbs of the tables above.
         _ if group_usage(group).is_some() => Err(unknown_verb(group, verb)),
-        _ => Err(CliError::usage(format!("unknown command \"{group}\"\n\n{OVERVIEW}"))),
+        _ => Err(CliError::usage(match crate::guess::group_hint(group) {
+            Some(near) => format!("unknown command \"{group}\"; did you mean \"bifurc {near}\"? (see: bifurc --help)"),
+            None => format!("unknown command \"{group}\"\n\n{OVERVIEW}"),
+        })),
     }
 }
 
@@ -261,13 +264,21 @@ pub fn run_with_env(
         });
         return report(result, stdout, stderr);
     }
-    let args = match parse_args(argv) {
+    let mut args = match parse_args(argv) {
         Ok(args) => args,
         Err(message) => {
             let _ = writeln!(stderr, "{}", CliError::usage(message).line());
             return 2;
         }
     };
+    // A command guessed from other CLIs runs as what it stands for, and says which command that is.
+    if !args.has("help")
+        && let Some((rewritten, command)) = crate::guess::rewrite(argv, &args.positionals)
+        && let Ok(parsed) = parse_args(&rewritten)
+    {
+        let _ = writeln!(stderr, "(ran: {command})");
+        args = parsed;
+    }
     let group = args.positional(0);
     if group.is_none() || args.has("help") || group == Some("help") {
         // `bifurc help mocks` and `bifurc mocks --help` are the help of that group.

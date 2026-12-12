@@ -127,9 +127,15 @@ fn utc_minute(seconds: i64) -> String {
 /// `env show`: the merged variables, those with a secret-looking name masked (`--reveal` shows them on a
 /// terminal). `{{vault.x}}` references are not secrets and print as written.
 fn env_show(ctx: &mut Context) -> Result<String> {
-    ctx.accept(&["reveal"], 0)?;
+    ctx.accept(&["reveal", "env"], 1)?;
     let workspace = workspace_id(ctx)?;
-    let mut merged = ctx.request("env.getMerged", json!({ "workspaceId": workspace }))?;
+    // `env show staging` (or `--env staging`): that environment over Global; else the selected one.
+    let mut payload = json!({ "workspaceId": workspace });
+    if let Some(wanted) = ctx.args.positional(2).or(ctx.args.flag("env")).map(str::to_string) {
+        let all = list_entities(ctx, &workspace, "environments")?;
+        payload["environmentId"] = json!(id_of(find_one(&all, &wanted, &["name"], "environment", "env")?));
+    }
+    let mut merged = ctx.request("env.getMerged", payload)?;
     if !revealed(ctx.args) {
         for variable in merged.get_mut("variables").and_then(Value::as_array_mut).into_iter().flatten() {
             let value = js_template(variable.get("value"));
@@ -695,6 +701,22 @@ mod tests {
         assert_eq!(masked["domains"][0]["cookies"][0]["value"], "••••(32)");
         // Not a terminal here, so --reveal is ignored.
         assert!(!go(&["--reveal"]).contains("0123456789"));
+    }
+
+    #[test]
+    fn env_show_takes_an_environment_by_name_or_with_env() {
+        let envs = Ok(json!({"entities": [{"id": "e1", "name": "dev"}, {"id": "e2", "name": "staging"}]}));
+        let merged = json!({"id": "merged", "variables": [{"key": "baseUrl", "value": "http://s"}]});
+        for argv in [&["env", "show", "staging"][..], &["env", "show", "--env", "staging"][..]] {
+            let answers = vec![
+                ("config.get", Ok(config())),
+                ("entity.list", envs.clone()),
+                ("env.getMerged", Ok(merged.clone())),
+            ];
+            let (out, calls) = go(argv, answers);
+            assert_eq!(out.unwrap(), "baseUrl  http://s");
+            assert_eq!(payloads(&calls, "env.getMerged")[0]["environmentId"], "e2");
+        }
     }
 
     #[test]

@@ -3,34 +3,35 @@
 use crate::direct;
 
 /// The short overview, printed for `--help`, `help` and no command, and appended to an unknown-command error.
-pub const OVERVIEW: &str = "Usage: bifurc <group> <verb> [arguments] [options]
+pub const OVERVIEW: &str =
+    "bifurc: curl for agents. Call an API with curl's own arguments; bifurc keeps cookies (per host:port)
+and values between calls, prints one line per response, and saves a call so a later session repeats it by
+name instead of rebuilding it. An engine starts on first use.
 
-Runs requests, mocks, flows and the proxies of a Bifurc workspace; starts an engine when none runs.
+Set up once per server (saved calls then use {{baseUrl}}, and --env picks the server)
+  bifurc env create dev && bifurc env set dev baseUrl=http://127.0.0.1:8080 && bifurc env use dev
 
-  agent     init [--skill]                                 Teach an AI agent this CLI: a cheat sheet in AGENTS.md / CLAUDE.md
-  curl      <curl arguments> [--save <name>]               A curl command through the engine, one summary line
-  requests  list | show | send | create | update | delete  Saved requests of every type
-  capture   list | show | diff | watch | pin | mock | request | clear
-  mocks     list | show | create | update | enable | disable | scenario | status | hits | serve
-  flows     list | show | run | validate | loadtest         Saved chains of requests
-  runner    run <folder> [--bail]                          Run a folder's requests
-  contract  check | update-mock | snapshot                 Do the mocks still match the real API? Sends requests
-  env       list | show | use | set | unset                Environments and their variables
-  cookies   list | set | clear                             The cookie jar (yours in a --session)
-  session   show | reset · vars list | set | clear         Your own cookies, variables and env (--session <name>)
-  changes   [--since <seq|2m|1h>] [--mine]                 What others changed since you last asked
-  wait      <url|check> | --port <n> | --capture           Block until something is ready
-  status                                                   Engine, proxy, mocks, capture and cookies, two lines
-  Also: setup, workspaces, mappings, rules, folders, health, sync, history, export, import, vault, account, proxy,
-  settings, tls, services, engine, update, call, commands
+Call
+  bifurc curl -X POST http://127.0.0.1:8080/api/login -H 'Content-Type: application/json'
+    -d '{\"email\":\"a@b.co\",\"password\":\"pw\"}' --extract csrf=.csrfToken --save Login   (one line)
+  bifurc curl -X POST http://127.0.0.1:8080/api/items -H 'X-CSRF-Token: {{csrf}}' -d '{\"name\":\"x\"}' --body
+  Output: 201 Created · 12ms · 40B json. --body prints the body, --select .items[0].id one value,
+  --expect-status 201 or --expect '.done == true' exit 1 when wrong. --extract name=<.path|header.x|cookie.x>
+  keeps a value as {{name}}; --session alice gives alice her own cookies and values.
 
-Options
-  --json  --data-dir <path>  -w, --workspace <name>  --session <name> (or BIFURC_SESSION)  --no-start  -h, --help
+Repeat (a later session starts here)
+  bifurc requests list ; bifurc requests send Login --env staging --var id=7 --body
+  bifurc env list ; bifurc env show staging ; bifurc env auth dev --login Login (log in again on 401 or 403)
 
-  bifurc help <group>             The verbs and options of a group
-  bifurc help <group> --examples  Examples
-  bifurc help --all               Every group and verb
-Exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 network, 5 no engine, 6 needs a person, 7 policy";
+Stub an API the app needs
+  bifurc mocks create '/api/items/:id' --method GET -d '{\"id\":\"{{path.id}}\"}' --name Item
+  bifurc mocks serve --port 4010 --detach    (curl 127.0.0.1:4010/api/items/42 answers {\"id\":\"42\"})
+
+More: bifurc help <group>, bifurc help --all. Groups: requests env mocks session cookies vars capture flows
+  runner contract changes wait status agent setup workspaces mappings rules folders health services logs port
+  mail webhooks faults record replay sync history export import vault account proxy settings tls engine update
+Options: -w <workspace> (or BIFURC_WORKSPACE)  --session <name>  --json  --data-dir <path>  --no-start
+Exit codes: 0 ok, 1 a check failed, 2 usage, 3 not found, 4 network, 5 no engine, 6 needs a person, 7 policy";
 
 /// The full usage text, printed for `help --all`.
 pub const USAGE: &str = "Usage: bifurc <group> <verb> [arguments] [options]
@@ -222,7 +223,8 @@ Global is always applied; the selected environment overrides it; a lone extra en
 without being asked for.
 
   list
-  show [--reveal]                        The merged variables; secret-looking names are masked
+  show [<id|name>] [--reveal]            One environment over Global (default: the selected one); secret-looking
+                                         names are masked
   use <id|name>
   set <id|name> <KEY=VALUE>...           Set variables of one environment (Global is named Global), adding
                                          the ones it does not have
@@ -274,14 +276,12 @@ A mock created here is the whole response: nothing is asked of the real server.
   status                                 A line per call: name, method, pattern, active scenario, on/off, hits
   hits <mock> [--last 5]                 Captured requests this call's mocks answered: did the app hit the mock?
   serve [--port 4010] [--host 127.0.0.1] [--fallthrough <base-url>] [--detach] [--quiet]
-                                         The enabled mocks over plain HTTP on a local port, no proxy or
-                                         certificate (for Node tests, CI, backends). Scenarios apply. Blocks and
-                                         prints a line per request; stops with Ctrl+C or the end of the command;
-                                         --detach keeps it running under the engine. The host part of a mock's
-                                         pattern is ignored: /orders matches http://api.localhost/orders.
-                                         No match: 404 with the closest mocks, or --fallthrough forwards.
-                                         With --fallthrough a partial mock answers only its mocked parts
-                                         (status, headers, body, delay); the rest comes from upstream.
+                                         The enabled mocks over plain HTTP on a local port (no proxy or
+                                         certificate). --detach keeps it running under the engine; without it,
+                                         it blocks and prints a line per request. The host of a pattern is
+                                         ignored (/orders matches http://api.localhost/orders). No match: 404
+                                         naming the closest mocks, or --fallthrough forwards upstream (a partial
+                                         mock then answers only its mocked parts)
   serve --stop [--port N] | --status      Stop the mock server(s) / list the running ones
 
 --method takes * for any method.
@@ -335,8 +335,17 @@ a failure adds a reason line (\"✗ …\") and exits 1, and an error status show
   --expect '<path> <op> <value>'         Exit 1 unless it holds, e.g. 'status < 300' or '.items | length > 0'; repeatable
   --json                                 {schemaVersion, status, statusText, durationMs, size, contentType, tests, body, …}
 
-Options of each type
+Body of a rest request
   rest        [-X, --method GET] [-d, --data <text|@file> | --body-file <f>]
+Other types (graphql, grpc, soap, websocket, sse, socketio, mcp) and their options: bifurc help request-types
+
+--type is only needed to tell apart two requests of different types with the same name. send runs the
+request's scripts and tests; they are written with patch, as is anything else create and update have no
+option for (bifurc requests show <request> --json prints every field).";
+
+const REQUEST_TYPES: &str = "Usage: bifurc requests create|update|send --type <type> <the options of the type>
+
+Options of each type
   graphql     (--query <text> | --query-file <f>) [--variables <json>] [--operation <name>]
   grpc        --method <pkg.Service/Method> [-d, --data <json|@file> | --body-file <f>]
               [--proto <protoFileId> | --reflection]
@@ -359,11 +368,7 @@ Options of each type
               and an environment variable of a program. send connects and prints the tools, prompts and
               resources the server declares, or takes one of [--tool <name> [--arg <name=value>]...],
               [--prompt <name> [--arg <name=value>]...] and [--resource <uri>] and prints the answer, waiting
-              [--wait <seconds, default 60>] for it; a value is read as the type the tool declares for it
-
---type is only needed to tell apart two requests of different types with the same name. send runs the
-request's scripts and tests; they are written with patch, as is anything else create and update have no
-option for (bifurc requests show <request> --json prints every field).";
+              [--wait <seconds, default 60>] for it; a value is read as the type the tool declares for it";
 
 const HEALTH: &str = "Usage: bifurc health <verb>
 
@@ -1003,6 +1008,7 @@ pub fn group_usage(group: &str) -> Option<String> {
         "mocks" => MOCKS,
         "contract" => CONTRACT,
         "requests" => REQUESTS,
+        "request-types" => REQUEST_TYPES,
         "health" => HEALTH,
         "flows" => FLOWS,
         "vault" => VAULT,
