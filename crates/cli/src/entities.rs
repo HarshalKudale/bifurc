@@ -570,9 +570,12 @@ mod tests {
     #[test]
     fn mappings_create_keeps_a_full_domain_can_start_disabled_and_prints_the_entity_as_json() {
         let argv = ["mappings", "add", "Api.LOCALHOST", "t", "-w", "w2", "--disabled", "--json"];
-        let answers =
-            vec![("entity.create", Ok(json!({"id": "n1", "entity": {"id": "n1", "domain": "api.localhost"}})))];
+        let answers = crate::testing::naming(vec![(
+            "entity.create",
+            Ok(json!({"id": "n1", "entity": {"id": "n1", "domain": "api.localhost"}})),
+        )]);
         let (out, calls) = run(&argv, answers, |c| mappings(c, sub(&argv)));
+        let calls = crate::testing::past_lookup(calls);
         assert_eq!(
             serde_json::from_str::<Value>(&out.unwrap()).unwrap(),
             json!({"id": "n1", "domain": "api.localhost"})

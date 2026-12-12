@@ -481,9 +481,7 @@ fn templatize(entity: &mut Value, ty: &RequestType, vars: &[(String, String)]) -
 
 /// The id of the folder `path` names in the `tree` (`request` or `flow`), creating the folders that are missing.
 pub(crate) fn folder_id(ctx: &mut Context, workspace: &str, tree: &str, parts: &[&str]) -> Result<String> {
-    if ctx.args.flag("workspace").is_some() {
-        return Err(CliError::msg("--folder uses the active workspace: run bifurc workspaces use <workspace>"));
-    }
+    ctx.active_only(|| "--folder uses the active workspace: run bifurc workspaces use <workspace>".to_string())?;
     let config = ctx.request("config.get", json!({}))?;
     let folders = config.get(format!("{tree}Folders")).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut parent: Option<String> = None;

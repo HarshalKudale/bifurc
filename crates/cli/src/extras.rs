@@ -59,11 +59,9 @@ fn folders_list(ctx: &mut Context) -> Result<String> {
     let Some((_, key)) = TREES.iter().find(|(tree, _)| *tree == wanted) else {
         return Err(CliError::usage(format!("--tree must be one of request, mock, flow, rule, not \"{wanted}\"")));
     };
-    if ctx.args.flag("workspace").is_some() {
-        return Err(CliError::msg(
-            "\"folders list\" reads the active workspace: run bifurc workspaces use <workspace>",
-        ));
-    }
+    ctx.active_only(|| {
+        "\"folders list\" reads the active workspace: run bifurc workspaces use <workspace>".to_string()
+    })?;
     let config = ctx.request("config.get", json!({}))?;
     let rows = config.get(*key).and_then(Value::as_array).cloned().unwrap_or_default();
     Ok(ctx.print(&Value::Array(rows.clone()), || table(&rows, &["id", "name", "parentId", "deleted"])))
