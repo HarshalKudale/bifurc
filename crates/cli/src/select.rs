@@ -34,7 +34,7 @@ enum Stage {
 
 /// Characters that end an unquoted key.
 fn ends_key(c: char) -> bool {
-    c.is_whitespace() || ".[]|=!<>\"".contains(c)
+    c.is_whitespace() || ".[]|=!<>\",(){}".contains(c)
 }
 
 struct Parser {
@@ -445,6 +445,12 @@ pub fn parse(text: &str) -> Result<Expectation, String> {
     let rhs = after.trim();
     if rhs.is_empty() {
         return Err(usage());
+    }
+    // `.a == 1 and .b == 2`: the subset read only the first comparison; jq reads the whole as a test.
+    let one_string =
+        rhs.len() > 1 && rhs.starts_with('"') && rhs.ends_with('"') && !rhs[1..rhs.len() - 1].contains('"');
+    if matches!(subject, Subject::Path(_)) && !one_string && [" and ", " or ", "|"].iter().any(|w| rhs.contains(w)) {
+        return jq_expectation(text).map_err(|_| usage());
     }
     Ok(Expectation { lhs, subject, op, rhs: rhs.to_string(), wanted: literal(rhs) })
 }
@@ -882,6 +888,11 @@ mod tests {
         // The subset still reads what it reads, a string on the right included.
         assert!(parse(".items[0].s == open").unwrap().check(&body, 200).is_ok());
         assert!(parse("nonsense ((").is_err());
+        // Joined comparisons are one jq test, not a comparison with a long right side.
+        assert!(parse(r#".items[0].id == 1 and .items[0].s == "open""#).unwrap().check(&body, 200).is_ok());
+        assert!(parse(r#".items[0].id == 1 and .items[0].s == "done""#).unwrap().check(&body, 200).is_err());
+        assert!(parse(r#".items[0].s == "open or done""#).unwrap().check(&body, 200).is_err());
+        assert_eq!(select(&body, ".items[0].id,.items[0].s").unwrap(), [json!(1), json!("open")]);
         // A bare word the body lacks is jq; one it has is still the key.
         assert_eq!(select(&json!({"a": 1}), "@json").unwrap(), [json!(r#"{"a":1}"#)]);
         assert_eq!(select(&json!({"a": 1}), "tojson").unwrap(), [json!(r#"{"a":1}"#)]);
