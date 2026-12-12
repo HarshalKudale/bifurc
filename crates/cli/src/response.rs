@@ -305,8 +305,12 @@ pub fn present(ctx: &mut Context, response: &Response) -> Result<String> {
 
     let (extracted, extract_failure) =
         crate::named::evaluate(args.flags("extract"), response.status, &response.headers, parsed.as_ref())?;
-    if !extracted.is_empty() {
-        crate::named::store(ctx, &extracted)?;
+    // What a saved request's post-script keeps is kept by its send, per environment; storing it here too would
+    // shadow another environment's value.
+    let to_store: Vec<(String, String)> =
+        extracted.iter().filter(|(name, _)| !ctx.kept_extracts.contains(name)).cloned().collect();
+    if !to_store.is_empty() {
+        crate::named::store(ctx, &to_store)?;
     }
 
     let failed_test = response.tests.iter().find(|test| !test.passed).map(|test| match &test.error {

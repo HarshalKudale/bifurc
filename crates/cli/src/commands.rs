@@ -27,6 +27,8 @@ pub struct Context<'a> {
     env_workspace: Option<String>,
     /// The workspace `--workspace` or `BIFURC_WORKSPACE` names, once looked up.
     picked: Option<Option<(String, WorkspaceSource)>>,
+    /// The `--extract` names a saved request's post-script now keeps, which the response need not store too.
+    pub(crate) kept_extracts: Vec<String>,
 }
 
 /// What picked the workspace a command acts on.
@@ -54,7 +56,16 @@ impl WorkspaceSource {
 impl<'a> Context<'a> {
     /// A context whose session is opened by `connector` on first use.
     pub fn new(args: &'a ParsedArgs, connector: Connector<'a>) -> Self {
-        Self { args, json: args.has("json"), raw: None, connector, engine: None, env_workspace: None, picked: None }
+        Self {
+            args,
+            json: args.has("json"),
+            raw: None,
+            connector,
+            engine: None,
+            env_workspace: None,
+            picked: None,
+            kept_extracts: Vec::new(),
+        }
     }
 
     /// This context with `BIFURC_WORKSPACE` set to `value` (empty counts as unset).
