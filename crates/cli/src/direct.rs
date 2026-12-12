@@ -787,6 +787,15 @@ pub fn find(group: &str, verb: &str) -> Option<Verb> {
 
 /// The table's verbs of `group` as `--help` shows them; empty when it has none.
 pub fn usage(group: &str) -> String {
+    usage_of(group, false)
+}
+
+/// [`usage`] with every verb's details and each of its arguments (`bifurc help <group> --long`).
+pub fn usage_long(group: &str) -> String {
+    usage_of(group, true)
+}
+
+fn usage_of(group: &str, long: bool) -> String {
     let mut lines = Vec::new();
     for verb in verbs().iter().filter(|verb| verb.words[0] == group) {
         let mut line = format!("  {}", verb.words[1]);
@@ -799,6 +808,16 @@ pub fn usage(group: &str) -> String {
         }
         if verb.confirm {
             line.push_str(" --yes");
+        }
+        if !long {
+            // One line a verb, as the hand-written verbs above it: the signature, then what it does.
+            if line.chars().count() < 40 {
+                lines.push(format!("{line:<41}{}", verb.about));
+            } else {
+                lines.push(line);
+                lines.push(format!("{:41}{}", "", verb.about));
+            }
+            continue;
         }
         lines.push(line);
         lines.push(format!("{:6}{} {}", "", verb.about, verb.notes()).trim_end().to_string());
@@ -1370,7 +1389,7 @@ mod tests {
 
     #[test]
     fn the_help_of_a_group_is_written_from_its_rows() {
-        let help = usage("cookies");
+        let help = usage_long("cookies");
         assert!(
             help.starts_with(
                 "  list\n      List the cookies the workspace's requests hold.\n  clear [--domain <text>]\n"
@@ -1378,8 +1397,15 @@ mod tests {
             "{help}"
         );
         assert!(help.contains("  configure --clear true|false\n"), "{help}");
-        assert!(usage("sync").contains("  discard <path> --yes\n      Throw away a file's changes since the last sync. Cannot be undone: it runs only with --yes."));
+        assert!(usage_long("sync").contains("  discard <path> --yes\n      Throw away a file's changes since the last sync. Cannot be undone: it runs only with --yes."));
         assert!(usage("tls").contains("  export [--out <file>]"));
         assert_eq!(usage("nonsense"), "");
+        // The short form: a line a verb, the signature then what it does.
+        let short = usage("cookies");
+        assert!(
+            short.starts_with(&format!("{:<41}List the cookies the workspace's requests hold.\n", "  list")),
+            "{short}"
+        );
+        assert!(!short.contains("Its id or name."), "{short}");
     }
 }

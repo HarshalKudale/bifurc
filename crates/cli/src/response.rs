@@ -327,7 +327,11 @@ pub fn present(ctx: &mut Context, response: &Response) -> Result<String> {
 
     let saved = match args.flag("out") {
         Some(path) => {
-            std::fs::write(path, &response.body).map_err(|e| CliError::msg(format!("cannot write {path}: {e}")))?;
+            // `--each`: a row's variables name its file (`--out page{{page}}.json`).
+            let path = ctx.batch_vars.iter().fold(path.to_string(), |path, (key, value)| {
+                path.replace(&format!("{{{{{key}}}}}"), value.as_str().unwrap_or_default())
+            });
+            std::fs::write(&path, &response.body).map_err(|e| CliError::msg(format!("cannot write {path}: {e}")))?;
             Some(path)
         }
         None => None,

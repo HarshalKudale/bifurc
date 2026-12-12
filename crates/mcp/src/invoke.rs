@@ -141,6 +141,11 @@ pub fn run(tool: &Tool, arguments: &Map<String, Value>, settings: &Settings) -> 
         Ok(line) => line,
         Err(message) => return Outcome { text: message, failed: true },
     };
+    // `help` with no group is the manual of every group, as `bifurc help --all` prints it; a group's manual is
+    // its long form, every verb with its arguments, as a tool's caller has no short form to start from.
+    if tool.name == "help" {
+        line.insert(1, if line.len() == 1 { "--all" } else { "--long" }.to_string());
+    }
     // The server's own options go before the `--` that ends the options.
     let at = tool.words.len();
     let mut ours = Vec::new();

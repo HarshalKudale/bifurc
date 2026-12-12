@@ -4,38 +4,40 @@ use crate::direct;
 
 /// The short overview, printed for `--help`, `help` and no command, and appended to an unknown-command error.
 pub const OVERVIEW: &str =
-    "bifurc: curl for agents. Call an API with curl's own arguments; bifurc keeps cookies (per host:port)
-and values between calls, prints one line per response, and saves a call so a later session repeats it by
-name instead of rebuilding it. An engine starts on first use.
+    "bifurc: curl for agents. Call an API with curl's own arguments; bifurc keeps cookies (per host:port) and
+values between calls, prints one line per response, and --save names a call for a later session to repeat.
+This page covers most work; to find one more option: bifurc help <word> (e.g. help csrf).
 
-Set up once per server (saved calls then use {{baseUrl}}, and --env picks the server)
-  bifurc env create dev && bifurc env set dev baseUrl=http://127.0.0.1:8080 && bifurc env use dev
+Set up once per server (saved calls use {{baseUrl}}; --env picks the server)
+  bifurc env create dev && bifurc env set dev baseUrl=http://127.0.0.1:8080 email=a@b.co password=pw
+  bifurc env use dev   (passwords and tokens stay in env set, masked in output; no vault needed)
 
 Call
-  bifurc curl -X POST http://127.0.0.1:8080/api/login -H 'Content-Type: application/json'
-    -d '{\"email\":\"a@b.co\",\"password\":\"pw\"}' --extract csrf=.csrfToken --save Login   (one line)
-  bifurc curl -X POST http://127.0.0.1:8080/api/items -H 'X-CSRF-Token: {{csrf}}' -d '{\"name\":\"x\"}' --body
+  bifurc curl -X POST {{baseUrl}}/api/login -H 'Content-Type: application/json'
+    -d '{\"email\":\"{{email}}\",\"password\":\"{{password}}\"}' --extract csrf=.csrfToken --save Login
+  bifurc curl -X POST {{baseUrl}}/api/items -H 'X-CSRF-Token: {{csrf}}' -d '{\"name\":\"{{name}}\"}' --var name=x --save Add
   Output: 201 Created · 12ms · 40B json. --body prints the body, --select <jq> what jq picks,
   --expect-status 201 or --expect '.done == true' exit 1 when wrong. --extract name=<.path|header.x|cookie.x>
   keeps a value as {{name}} (--save: every send, per env); --session alice: her own jar, values.
 
 Repeat (a later session starts here)
   bifurc status    (one call: environments, base URLs, logins, saved requests, mock servers)
-  bifurc requests send Login --env staging --var id=7 --body ; bifurc env show staging
-  bifurc env auth dev --login Login (log in again on 401 or 403)
+  bifurc requests send Add --env staging --var name=x --body ; bifurc env auth dev --login Login (on 401/403)
+  bifurc requests send Add --each name=a,b,c   (a send, a line per value; or a JSON array of rows)
 
 Stub an API the app needs
   bifurc mocks create '/api/items/:id' --method GET -d '{\"id\":\"{{path.id}}\"}' --name Item
   bifurc mocks serve --port 4010 --detach    (curl 127.0.0.1:4010/api/items/42 answers {\"id\":\"42\"})
 
-More: bifurc help <group>, bifurc help --all. Groups: requests env mocks session cookies vars capture flows
-  runner contract changes wait status agent setup workspaces mappings rules folders health services logs port
-  mail webhooks faults record replay sync history export import vault account proxy settings tls engine update
-Options: -w <workspace> (or BIFURC_WORKSPACE)  --session <name>  --json  --data-dir <path>  --no-start
-Exit codes: 0 ok, 1 a check failed, 2 usage, 3 not found, 4 network, 5 no engine, 6 needs a person, 7 policy";
+Groups (help <group>): requests env mocks session cookies vars capture flows runner contract changes
+  wait status agent setup workspaces mappings rules folders health services logs port mail webhooks faults
+  record replay sync history export import vault account proxy settings tls engine update; all: help --all
+Options: -w <workspace>  --session <name>  --json. Exit: 0 ok, 1 check failed, 2 usage, 3 not found,
+  4 network, 5 no engine, 6 needs a person, 7 policy";
 
 /// The full usage text, printed for `help --all`.
 pub const USAGE: &str = "Usage: bifurc <group> <verb> [arguments] [options]
+Looking for one option? bifurc help <word> prints the lines of every help that hold it.
 
 Talks to the Bifurc engine that serves a data directory, over its socket (a named pipe on Windows).
 The engine is found through <data-dir>/runtime.json. A command that needs the engine starts one in the
@@ -223,7 +225,8 @@ const WORKSPACES: &str = "Usage: bifurc workspaces <verb>
 const ENV: &str = "Usage: bifurc env <verb>
 
 Global is always applied; the selected environment overrides it; a lone extra environment is selected
-without being asked for.
+without being asked for. Passwords and tokens are plain variables (env set dev password=…): every output
+masks secret-looking names, show --reveal prints them. A vault is optional, for secrets a person unlocks.
 
   list
   show [<id|name>] [--reveal]            One environment over Global (default: the selected one); secret-looking
@@ -322,6 +325,8 @@ A request is named by its id, its name, a unique start of its name (get -> Get o
                                          variable {{name}}; repeatable; exit 1 if it is absent
   --fresh-session                        Send (rest) with an empty throwaway cookie jar
   --var KEY=VALUE                        Send with this variable ({{KEY}}) over the environment's; repeatable
+  --each <rows>                          Send a saved request once per row, a line each: key=v1,v2,… or a JSON
+                                         array of variable objects or @file (--out page{{page}}.json per row)
   --env <id|name>                        Send with this environment instead of the selected one
   --data <text|@file>                    On a saved send: replaces its body (graphql: variables)
   --patch '<path>=<value>'               On a saved send: sets a field of its JSON body, e.g. '.qty=2'; repeatable
@@ -1007,59 +1012,161 @@ pub fn canonical_group(group: &str) -> &str {
 
 /// The help of one command group, when it has its own: what is written here, then the verbs that are rows
 /// of `direct.rs`.
+/// Every group with its own help, by its canonical name.
+const GROUPS: &[(&str, &str)] = &[
+    ("workspaces", WORKSPACES),
+    ("env", ENV),
+    ("mappings", MAPPINGS),
+    ("rules", RULES),
+    ("mocks", MOCKS),
+    ("contract", CONTRACT),
+    ("requests", REQUESTS),
+    ("request-types", REQUEST_TYPES),
+    ("health", HEALTH),
+    ("flows", FLOWS),
+    ("vault", VAULT),
+    ("account", ACCOUNT),
+    ("services", SERVICES),
+    ("logs", LOGS),
+    ("port", PORT),
+    ("mail", MAIL),
+    ("types", TYPES),
+    ("openapi", OPENAPI),
+    ("webhooks", WEBHOOKS),
+    ("jwt", JWT),
+    ("policy", POLICY),
+    ("approvals", APPROVALS),
+    ("faults", FAULTS),
+    ("record", RECORD),
+    ("replay", REPLAY),
+    ("engine", ENGINE),
+    ("update", UPDATE),
+    ("folders", FOLDERS),
+    ("runner", RUNNER),
+    ("capture", CAPTURE),
+    ("cookies", COOKIES),
+    ("session", SESSION),
+    ("vars", VARS),
+    ("changes", CHANGES),
+    ("claim", CLAIM),
+    ("claims", CLAIM),
+    ("sync", SYNC),
+    ("history", HISTORY),
+    ("export", EXPORT),
+    ("import", IMPORT),
+    ("proxy", PROXY),
+    ("settings", SETTINGS),
+    ("tls", TLS),
+    ("agent", AGENT),
+    ("curl", CURL),
+    ("wait", WAIT),
+    ("setup", SETUP),
+];
+
 pub fn group_usage(group: &str) -> Option<String> {
+    group_usage_of(group, false)
+}
+
+/// [`group_usage`] with each of the table's verbs in full: its details and every argument.
+pub fn group_usage_long(group: &str) -> Option<String> {
+    group_usage_of(group, true)
+}
+
+fn group_usage_of(group: &str, long: bool) -> Option<String> {
     let group = canonical_group(group);
-    let own = match group {
-        "workspaces" => WORKSPACES,
-        "env" => ENV,
-        "mappings" => MAPPINGS,
-        "rules" => RULES,
-        "mocks" => MOCKS,
-        "contract" => CONTRACT,
-        "requests" => REQUESTS,
-        "request-types" => REQUEST_TYPES,
-        "health" => HEALTH,
-        "flows" => FLOWS,
-        "vault" => VAULT,
-        "account" => ACCOUNT,
-        "services" => SERVICES,
-        "logs" => LOGS,
-        "port" => PORT,
-        "mail" => MAIL,
-        "types" => TYPES,
-        "openapi" => OPENAPI,
-        "webhooks" => WEBHOOKS,
-        "jwt" => JWT,
-        "policy" => POLICY,
-        "approvals" => APPROVALS,
-        "faults" => FAULTS,
-        "record" => RECORD,
-        "replay" => REPLAY,
-        "engine" => ENGINE,
-        "update" => UPDATE,
-        "folders" => FOLDERS,
-        "runner" => RUNNER,
-        "capture" => CAPTURE,
-        "cookies" => COOKIES,
-        "session" => SESSION,
-        "vars" => VARS,
-        "changes" => CHANGES,
-        "claim" | "claims" => CLAIM,
-        "sync" => SYNC,
-        "history" => HISTORY,
-        "export" => EXPORT,
-        "import" => IMPORT,
-        "proxy" => PROXY,
-        "settings" => SETTINGS,
-        "tls" => TLS,
-        "agent" => AGENT,
-        "curl" => CURL,
-        "wait" => WAIT,
-        "setup" => SETUP,
-        _ => return None,
-    };
-    let rows = direct::usage(group);
+    let own = GROUPS.iter().find(|(name, _)| *name == group)?.1;
+    let rows = if long { direct::usage_long(group) } else { direct::usage(group) };
     Some(if rows.is_empty() { own.to_string() } else { format!("{own}\n\n{rows}") })
+}
+
+/// `bifurc help <words>` for words that are not a group: the lines of every help that hold all the words
+/// (case aside), each after its group, at most 24. `None` when nothing matches.
+pub fn search(words: &[&str]) -> Option<String> {
+    let mut words: Vec<String> = words.iter().map(|w| w.to_lowercase()).filter(|w| !w.is_empty()).collect();
+    // `help env password`: the lines of that group's help only.
+    let only = match words.as_slice() {
+        [group, _, ..] if GROUPS.iter().any(|(name, _)| *name == canonical_group(group)) => {
+            Some(canonical_group(&words.remove(0)).to_string())
+        }
+        _ => None,
+    };
+    if words.is_empty() {
+        return None;
+    }
+    let mut texts: Vec<(&str, String)> = vec![("overview", OVERVIEW.to_string())];
+    if only.is_some() {
+        texts.clear();
+    }
+    for (group, _) in GROUPS {
+        if *group == "claims" || only.as_deref().is_some_and(|only| only != *group) {
+            continue;
+        }
+        if let Some(text) = group_usage_long(group) {
+            texts.push((group, text));
+        }
+        if let Some(lines) = examples(group) {
+            texts.push((group, lines.join("\n")));
+        }
+    }
+    if only.is_none() {
+        texts.push(("all", USAGE.to_string()));
+    }
+    // The groups agents use most first, so their lines are the ones shown when there are many.
+    const FIRST: [&str; 8] = ["overview", "curl", "requests", "env", "mocks", "session", "vars", "cookies"];
+    texts.sort_by_key(|(group, _)| FIRST.iter().position(|first| first == group).unwrap_or(FIRST.len()));
+    // A word matches whole (`each` is not `reach`); a line that has it as an option or a verb comes first.
+    let whole = |line: &str, word: &str| {
+        line.match_indices(word).any(|(at, _)| {
+            let before = line[..at].chars().next_back();
+            let after = line[at + word.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    };
+    let mut found: Vec<(u8, String)> = Vec::new();
+    for (group, text) in &texts {
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            let lower = line.to_lowercase();
+            if !words.iter().all(|word| whole(&lower, word)) {
+                continue;
+            }
+            let first = &words[0];
+            let score = if lower.contains(&format!("--{first}")) || lower.trim_start().starts_with(first.as_str()) {
+                0
+            } else if lower.starts_with("  ") {
+                1
+            } else {
+                2
+            };
+            let mut hit = format!("{group:<9} {}", line.trim());
+            let next = lines.get(i + 1).copied().unwrap_or_default();
+            // A signature's description is on the next, deeper indented line; a sentence goes on on the next line.
+            let continues = if line.starts_with("        ") {
+                false
+            } else if line.starts_with("  ") {
+                next.starts_with("        ")
+            } else {
+                !next.is_empty() && !next.starts_with(' ')
+            };
+            if continues {
+                hit.push_str(&format!(" {}", next.trim()));
+            }
+            if !found.iter().any(|(_, seen)| *seen == hit) {
+                found.push((score, hit));
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by_key(|(score, _)| *score);
+    const SHOWN: usize = 12;
+    let more = found.len().saturating_sub(SHOWN);
+    let mut found: Vec<String> = found.into_iter().take(SHOWN).map(|(_, hit)| hit).collect();
+    if more > 0 {
+        found.push(format!("… {more} more lines; add a word to narrow it"));
+    }
+    Some(found.join("\n"))
 }
 
 /// Copy-paste examples of the groups agents use most, one command per line.

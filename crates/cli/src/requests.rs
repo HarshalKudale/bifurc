@@ -416,6 +416,156 @@ pub(crate) fn send_saved(ctx: &mut Context, workspace: &str, wanted: &str) -> Re
     Ok(response_of(ty, &ctx.request(command, payload)?))
 }
 
+/// The rows of `--each`: `key=v1,v2,v3` (one row per value), a JSON array of objects, or `@file` holding either
+/// (a JSON array, or one object per line). Several `--each` are zipped row by row.
+pub(crate) fn batch_rows(given: &[String]) -> Result<Vec<Map<String, Value>>> {
+    let mut lists: Vec<Vec<Map<String, Value>>> = Vec::new();
+    for raw in given {
+        let text = match raw.strip_prefix('@') {
+            Some(file) => {
+                std::fs::read_to_string(file).map_err(|e| CliError::msg(format!("cannot read {file}: {e}")))?
+            }
+            None => raw.clone(),
+        };
+        let trimmed = text.trim();
+        let rows: Vec<Value> = if trimmed.starts_with('[') {
+            serde_json::from_str(trimmed).map_err(|e| CliError::usage(format!("--each is not a JSON array: {e}")))?
+        } else if trimmed.starts_with('{') {
+            trimmed
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| serde_json::from_str(line.trim()))
+                .collect::<std::result::Result<_, _>>()
+                .map_err(|e| CliError::usage(format!("--each: a line is not a JSON object: {e}")))?
+        } else {
+            match trimmed.split_once('=') {
+                Some((key, values)) if !key.is_empty() && !key.contains(',') => {
+                    values.split(',').map(|value| json!({ key: value })).collect()
+                }
+                _ => {
+                    return Err(CliError::usage(format!(
+                        "--each must be key=v1,v2,…, a JSON array of objects or @file, not \"{raw}\""
+                    )));
+                }
+            }
+        };
+        let mut list = Vec::new();
+        for row in rows {
+            let Value::Object(object) = row else {
+                return Err(CliError::usage("--each: every row must be a JSON object of variables"));
+            };
+            let row: Map<String, Value> = object
+                .into_iter()
+                .map(|(key, value)| {
+                    let value = match value {
+                        Value::String(text) => Value::String(text),
+                        other => Value::String(other.to_string()),
+                    };
+                    (key, value)
+                })
+                .collect();
+            list.push(row);
+        }
+        lists.push(list);
+    }
+    let Some(first) = lists.first() else { return Ok(Vec::new()) };
+    let count = first.len();
+    if let Some(other) = lists.iter().find(|list| list.len() != count) {
+        return Err(CliError::usage(format!(
+            "each --each needs the same number of rows ({count} and {})",
+            other.len()
+        )));
+    }
+    if count == 0 {
+        return Err(CliError::usage("--each has no rows"));
+    }
+    Ok((0..count).map(|i| lists.iter().flat_map(|list| list[i].clone()).collect()).collect())
+}
+
+/// How one row of a batch is named on its line: `key=value …`, short.
+fn row_label(row: &Map<String, Value>) -> String {
+    let label = row
+        .iter()
+        .map(|(key, value)| format!("{key}={}", value.as_str().unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if label.chars().count() > 48 { format!("{}…", label.chars().take(47).collect::<String>()) } else { label }
+}
+
+/// `requests send <saved> --each …`: one send per row, each with that row's variables over `--var`, and one
+/// line (or block) per send prefixed by the row. Every row is sent; the exit code is 1 if any failed.
+fn send_each(
+    ctx: &mut Context,
+    ty: &RequestType,
+    command: &str,
+    workspace: &str,
+    entity: &Value,
+    rows: Vec<Map<String, Value>>,
+) -> Result<String> {
+    if ctx.args.has("raw") {
+        return Err(CliError::usage("--raw prints one body; with --each use --body or --select"));
+    }
+    if let Some(out) = ctx.args.flag("out")
+        && !out.contains("{{")
+    {
+        return Err(CliError::usage(format!(
+            "--out with --each would write every body to {out}; name the file by a variable, e.g. page{{{{page}}}}.json"
+        )));
+    }
+    let mut lines = Vec::new();
+    let mut jsons = Vec::new();
+    let mut failed = 0;
+    let mut error_statuses: Vec<u16> = Vec::new();
+    for row in &rows {
+        let label = row_label(row);
+        ctx.batch_vars = row.clone();
+        let mut payload = json!({ "workspaceId": workspace, "id": id_of(entity) });
+        let outcome = add_overrides(ctx, ty, workspace, Some(entity), &mut payload)
+            .and_then(|()| ctx.request(command, payload))
+            .and_then(|response| {
+                let response = response_of(ty, &response);
+                if response.status >= 400 {
+                    error_statuses.push(response.status);
+                }
+                present(ctx, &response)
+            });
+        let (ok, text) = match outcome {
+            Ok(text) => (true, text),
+            Err(CliError::Failed(text)) => (false, text),
+            Err(other) => (false, other.line()),
+        };
+        if !ok {
+            failed += 1;
+        }
+        if ctx.json {
+            let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "error": text }));
+            jsons.push(json!({ "variables": row, "ok": ok, "result": value }));
+            continue;
+        }
+        let mut text_lines = text.lines();
+        match text_lines.next() {
+            Some(first) => lines.push(format!("{label}  {first}")),
+            None => lines.push(format!("{label}  {}", if ok { "ok" } else { "✗" })),
+        }
+        lines.extend(text_lines.map(|line| format!("  {line}")));
+    }
+    ctx.batch_vars = Map::new();
+    let out = if ctx.json {
+        serde_json::to_string_pretty(&jsons).unwrap_or_default()
+    } else {
+        if rows.len() > 1 {
+            let mut summary = format!("{} sent, {} failed", rows.len(), failed);
+            if !error_statuses.is_empty() {
+                let statuses: Vec<String> = error_statuses.iter().map(u16::to_string).collect();
+                summary.push_str(&format!(", {} answered {}", error_statuses.len(), statuses.join(" ")));
+            }
+            lines.push(summary);
+        }
+        lines.join("\n")
+    };
+    if failed > 0 { Err(CliError::Failed(out)) } else { Ok(out) }
+}
+
 /// How long a WebSocket, an SSE stream or a Socket.IO connection is given to open.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -440,7 +590,7 @@ const SEND_OPTIONS: [&str; 7] = ["wait", "event", "ack", "tool", "prompt", "reso
 
 /// The options that lay values over a request that answers once: `--var` and `--env` for any such send, `--patch`
 /// for a saved one, and `--fresh-session` (a throwaway jar) for a rest one.
-const OVERRIDE_OPTIONS: [&str; 4] = ["var", "env", "patch", "fresh-session"];
+const OVERRIDE_OPTIONS: [&str; 5] = ["var", "env", "patch", "fresh-session", "each"];
 
 /// The field of a saved request `--data` and `--patch` act on: its body, a GraphQL request's variables.
 fn body_field(ty: &RequestType) -> &'static str {
@@ -477,6 +627,9 @@ pub(crate) fn add_scope(ctx: &mut Context, workspace: &str, payload: &mut Value)
             Some((key, value)) if !key.is_empty() => variables.insert(key.to_string(), json!(value)),
             _ => return Err(CliError::usage(format!("--var must be KEY=VALUE, not \"{pair}\""))),
         };
+    }
+    for (key, value) in &ctx.batch_vars {
+        variables.insert(key.clone(), value.clone());
     }
     if !variables.is_empty() {
         payload["variables"] = Value::Object(variables);
@@ -872,6 +1025,10 @@ pub fn requests(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                     refuse_overrides(ty, args)?;
                     let id = id_of(&entity);
                     match ty.send {
+                        Some(command) if args.has("each") => {
+                            let rows = batch_rows(args.flags("each"))?;
+                            send_each(ctx, ty, command, &workspace, &entity, rows)
+                        }
                         Some(command) => {
                             let mut payload = json!({ "workspaceId": workspace, "id": id });
                             add_overrides(ctx, ty, &workspace, Some(&entity), &mut payload)?;
@@ -899,6 +1056,11 @@ pub fn requests(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                         )));
                     }
                     refuse_overrides(ty, args)?;
+                    if args.has("each") {
+                        return Err(CliError::usage(
+                            "--each sends a saved request once per row; save it first (--save)",
+                        ));
+                    }
                     if args.has("patch") {
                         return Err(CliError::usage(
                             "--patch changes a saved request's body; give the body with --data",
@@ -1457,6 +1619,47 @@ mod tests {
             assert_eq!(out.unwrap(), "200 OK · 1ms · 5B text");
             assert_eq!(payloads(&calls, command), [json!({"workspaceId": "w1", "id": wanted})]);
         }
+    }
+
+    #[test]
+    fn each_sends_a_saved_request_once_per_row_with_its_variables_and_a_line_per_send() {
+        let argv = ["requests", "send", "r1", "--each", "taskId=t1,t2", "--var", "status=done"];
+        let response = json!({"status": 200, "durationMs": 3, "headers": {}, "body": "b2s="});
+        let mut answers = saved_requests();
+        answers.push(("request.send", Ok(response)));
+        let (out, calls) = run(&argv, answers, |c| requests(c, sub(&argv)));
+        assert_eq!(
+            out.unwrap(),
+            "taskId=t1  200 OK · 3ms · 2B text\ntaskId=t2  200 OK · 3ms · 2B text\n2 sent, 0 failed"
+        );
+        let sent = payloads(&calls, "request.send");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["variables"], json!({"status": "done", "taskId": "t1"}));
+        assert_eq!(sent[1]["variables"], json!({"status": "done", "taskId": "t2"}));
+
+        let rows = r#"[{"title":"A","priority":"high"},{"title":"B, C","priority":1}]"#;
+        let argv = ["requests", "send", "r1", "--each", rows, "--expect-status", "201"];
+        let mut answers = saved_requests();
+        answers.push(("request.send", Ok(json!({"status": 500, "durationMs": 1, "headers": {}, "body": ""}))));
+        let (out, calls) = run(&argv, answers, |c| requests(c, sub(&argv)));
+        let CliError::Failed(text) = out.unwrap_err() else { panic!() };
+        assert!(text.ends_with("2 sent, 2 failed, 2 answered 500 500"), "{text}");
+        assert!(text.starts_with("title=A priority=high  500"), "{text}");
+        assert_eq!(payloads(&calls, "request.send")[1]["variables"], json!({"title": "B, C", "priority": "1"}));
+    }
+
+    #[test]
+    fn each_refuses_rows_it_cannot_read_and_an_out_file_every_row_would_overwrite() {
+        assert!(batch_rows(&["nope".into()]).is_err());
+        assert!(batch_rows(&["[1]".into()]).is_err());
+        assert!(batch_rows(&["a=1,2".into(), "b=1".into()]).is_err());
+        let zipped = batch_rows(&["a=1,2".into(), "b=x,y".into()]).unwrap();
+        assert_eq!(serde_json::to_value(&zipped).unwrap(), json!([{"a": "1", "b": "x"}, {"a": "2", "b": "y"}]));
+        let lines = batch_rows(&["{\"a\":1}\n{\"a\":2}\n".into()]).unwrap();
+        assert_eq!(lines.len(), 2);
+        let argv = ["requests", "send", "r1", "--each", "a=1,2", "--out", "x.json"];
+        let (out, _) = run(&argv, saved_requests(), |c| requests(c, sub(&argv)));
+        assert!(out.unwrap_err().line().contains("page{{page}}.json"));
     }
 
     #[test]
