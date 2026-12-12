@@ -20,8 +20,9 @@ Call
   keeps a value as {{name}}; --session alice gives alice her own cookies and values.
 
 Repeat (a later session starts here)
-  bifurc requests list ; bifurc requests send Login --env staging --var id=7 --body
-  bifurc env list ; bifurc env show staging ; bifurc env auth dev --login Login (log in again on 401 or 403)
+  bifurc status    (one call: environments with their base URLs and logins, saved requests, mock servers)
+  bifurc requests send Login --env staging --var id=7 --body ; bifurc env show staging
+  bifurc env auth dev --login Login (log in again on 401 or 403)
 
 Stub an API the app needs
   bifurc mocks create '/api/items/:id' --method GET -d '{\"id\":\"{{path.id}}\"}' --name Item
