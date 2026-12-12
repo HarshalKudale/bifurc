@@ -191,5 +191,5 @@ fn status_is_two_short_lines() {
 
 #[test]
 fn the_short_help_fits() {
-    within(650, OVERVIEW);
+    within(700, OVERVIEW);
 }

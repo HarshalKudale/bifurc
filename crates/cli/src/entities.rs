@@ -423,7 +423,45 @@ fn mock_rows(mocks: &[Value]) -> String {
             vec![field("method").to_uppercase(), field("urlPattern"), field("status"), field("name"), off.into()]
         })
         .collect();
-    aligned(&cells)
+    // The verbs an agent needs next, so changing one does not take a read of the whole help.
+    format!(
+        "{}\nsee one: bifurc mocks show <name> · change one: bifurc mocks update <name> -d '<body>' (only what is given \
+         changes) · add: bifurc mocks create /path -d '<body>' (/items/:id matches any id)",
+        aligned(&cells)
+    )
+}
+
+/// `mocks show` for people: what the mock answers to and with, and the command that changes it.
+fn describe_mock(mock: &Value) -> String {
+    let field = |key: &str| js_template(mock.get(key));
+    let on = if mock.get("enabled").is_some_and(truthy) { "on" } else { "off" };
+    let mut lines = vec![
+        format!("{} {}", field("method").to_uppercase(), field("urlPattern")),
+        format!("{} · {} · {on} · id {}", field("name"), field("responseStatus"), id_of(mock)),
+    ];
+    let headers: Vec<String> = mock
+        .get("responseHeaders")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| format!("{name}: {}", js_template(Some(value))))
+        .collect();
+    if !headers.is_empty() {
+        lines.push(format!("headers  {}", headers.join(" · ")));
+    }
+    let delay = mock.get("responseDelay").and_then(Value::as_u64).unwrap_or(0);
+    if delay > 0 {
+        lines.push(format!("delay    {delay}ms"));
+    }
+    let body = field("responseBody");
+    if body.len() <= 1500 {
+        lines.push(format!("body     {body}"));
+    } else {
+        lines.push(format!("body     {} bytes (--json shows it all)", body.len()));
+    }
+    let name = crate::curl::quote(&field("name"));
+    lines.push(format!("change   bifurc mocks update {name} -d '<body>' (only what is given changes; --status, -H)"));
+    lines.join("\n")
 }
 
 /// `mocks list|show|create|update|enable|disable|scenario|status|hits`.
@@ -439,7 +477,11 @@ pub fn mocks(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
             },
             mock_rows,
         ),
-        "show" => show(ctx, &MOCKS),
+        "show" => {
+            ctx.accept(&[], 1)?;
+            let (_, mock) = resolve(ctx, &MOCKS)?;
+            Ok(ctx.print(&mock, || describe_mock(&mock)))
+        }
         "scenario" => scenarios::scenario(ctx),
         "status" => scenarios::status(ctx),
         "hits" => scenarios::hits(ctx),
@@ -779,13 +821,29 @@ mod tests {
     fn mocks_list_is_compact() {
         let argv = ["mocks", "list"];
         let (out, _) = run(&argv, one_mock(), |c| mocks(c, sub(&argv)));
-        assert_eq!(out.unwrap(), "GET  https://api.test/users  200  Users");
+        let out = out.unwrap();
+        let mut lines = out.lines();
+        assert_eq!(lines.next(), Some("GET  https://api.test/users  200  Users"));
+        assert!(lines.next().unwrap().contains("change one: bifurc mocks update <name> -d '<body>'"));
+        assert_eq!(lines.next(), None);
+    }
+
+    #[test]
+    fn mocks_show_is_what_it_answers_and_how_to_change_it() {
+        let argv = ["mocks", "show", "users"];
+        let (out, _) = run(&argv, one_mock(), |c| mocks(c, sub(&argv)));
+        let out = out.unwrap();
+        assert!(out.starts_with("GET https://api.test/users\nUsers · "), "{out}");
+        assert!(out.contains("\nchange   bifurc mocks update Users -d '<body>'"), "{out}");
+        let argv = ["mocks", "show", "users", "--json"];
+        let (out, _) = run(&argv, one_mock(), |c| mocks(c, sub(&argv)));
+        assert_eq!(serde_json::from_str::<Value>(&out.unwrap()).unwrap()["name"], "Users");
     }
 
     #[test]
     fn a_disabled_mock_is_marked_off_in_the_list() {
         let off = with_field(&with_field(&mock(), "enabled", json!(false)), "status", json!(200));
-        assert_eq!(mock_rows(&[off]), "GET  https://api.test/users  200  Users  off");
+        assert!(mock_rows(&[off]).starts_with("GET  https://api.test/users  200  Users  off\n"));
     }
 
     #[test]

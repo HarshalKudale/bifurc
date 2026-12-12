@@ -295,7 +295,14 @@ pub fn run_with_env(
         // `bifurc help mocks` and `bifurc mocks --help` are the help of that group.
         let topic = if group == Some("help") { args.positional(1) } else { group };
         let more = group == Some("help") && args.positionals.len() > 2;
+        // `bifurc mocks update --help`, `bifurc help mocks update`: only that verb's rows.
+        let verb = if group == Some("help") { args.positional(2) } else { args.positional(1) };
+        let one_verb = match (topic, verb) {
+            (Some(topic), Some(verb)) if !long => crate::usage::verb_usage(topic, verb),
+            _ => None,
+        };
         let usage = match topic {
+            _ if one_verb.is_some() => one_verb,
             _ if more => None,
             Some(topic) if long => group_usage_long(topic),
             Some(topic) => group_usage(topic),
@@ -499,11 +506,24 @@ mod tests {
 
     #[test]
     fn a_group_has_its_own_help_under_any_of_its_names() {
-        for argv in [vec!["mocks", "--help"], vec!["help", "mocks"], vec!["mock", "create", "-h"]] {
+        for argv in [vec!["mocks", "--help"], vec!["help", "mocks"], vec!["mock", "-h"]] {
             let outcome = go(&argv);
             assert_eq!(outcome.code, 0, "{argv:?}");
             assert_eq!(outcome.stdout, format!("{}\n", group_usage("mocks").unwrap()));
         }
+        // A verb after the group: only that verb's rows, in full.
+        for argv in
+            [vec!["mock", "update", "-h"], vec!["help", "mocks", "update"], vec!["mocks", "update", "x", "--help"]]
+        {
+            let out = go(&argv).stdout;
+            assert!(out.starts_with("Usage: bifurc mocks update …\n\n  update <id|name>"), "{argv:?}: {out}");
+            assert!(out.contains("Only what is given changes"), "{out}");
+            assert!(!out.contains("serve"), "{out}");
+        }
+        let serve = go(&["mocks", "serve", "--help"]).stdout;
+        assert!(serve.contains("--detach") && serve.contains("serve --stop") && !serve.contains("update"), "{serve}");
+        // Words that are not a verb of the group still search the help.
+        assert!(!go(&["help", "mocks", "detach"]).stdout.starts_with("Usage:"));
         assert_eq!(go(&["nonsense", "--help"]).stdout, format!("{OVERVIEW}\n"));
         assert_eq!(go(&["help", "--all"]).stdout, format!("{USAGE}\n"));
     }
