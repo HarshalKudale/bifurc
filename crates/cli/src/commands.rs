@@ -743,9 +743,16 @@ pub fn status(ctx: &mut Context) -> Result<String> {
         let mut states = Vec::new();
         for mock in entities(&listed) {
             let load = json!({ "workspaceId": chosen_id, "kind": "mocks", "id": id_of(&mock) });
-            let enabled =
-                ctx.request("entity.load", load).ok().is_some_and(|got| got["entity"]["enabled"] == json!(true));
-            states.push(json!({ "enabled": enabled }));
+            let loaded = ctx.request("entity.load", load).ok();
+            let field = |key: &str| loaded.as_ref().map_or_else(|| mock[key].clone(), |got| got["entity"][key].clone());
+            let enabled = field("enabled") == json!(true);
+            // The name and the call it answers, so a second run can change it without listing first.
+            states.push(json!({
+                "enabled": enabled,
+                "name": field("name"),
+                "method": field("method"),
+                "urlPattern": field("urlPattern"),
+            }));
         }
         config["mocks"] = Value::Array(states);
     }
@@ -809,6 +816,7 @@ pub fn status(ctx: &mut Context) -> Result<String> {
     value["approvals"] = parts.approvals.as_ref().map_or(Value::Null, |a| a["pending"].clone());
     value["environments"] = json!(known.environments);
     value["requests"] = json!(known.requests);
+    value["mockList"] = json!(known.mocks);
     Ok(ctx.print(&value, || {
         let text = describe_status(&info, &chosen, &parts);
         // Say what picked the workspace when it was not the app's, and the app's when they differ.
@@ -839,6 +847,8 @@ struct Known {
     /// `{ name, active, baseUrl?, login? }` each.
     environments: Vec<Value>,
     requests: Vec<String>,
+    /// `{ name, method, urlPattern, enabled }` each.
+    mocks: Vec<Value>,
 }
 
 /// The variable an environment's address is most likely in.
@@ -869,7 +879,14 @@ fn known_setup(config: Option<&Value>, saved: &[Value]) -> Known {
         })
         .collect();
     let requests = saved.iter().map(|r| js_template(r.get("name"))).collect();
-    Known { environments, requests }
+    let mocks = config
+        .and_then(|c| c["mocks"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|m| m["name"].is_string() && m["urlPattern"].is_string())
+        .cloned()
+        .collect();
+    Known { environments, requests, mocks }
 }
 
 impl Known {
@@ -906,6 +923,25 @@ impl Known {
             let more = self.requests.len() - shown.len();
             let more = if more > 0 { format!(" +{more} (bifurc requests list)") } else { String::new() };
             lines.push(format!("saved {}{more} · send: bifurc requests send <name>", shown.join(", ")));
+        }
+        if !self.mocks.is_empty() {
+            let shown: Vec<String> = self
+                .mocks
+                .iter()
+                .take(6)
+                .map(|m| {
+                    let method = js_template(m.get("method")).to_uppercase();
+                    let off = if m["enabled"] == true { "" } else { " off" };
+                    format!("{} ({method} {}{off})", js_template(m.get("name")), js_template(m.get("urlPattern")))
+                })
+                .collect();
+            let more = self.mocks.len() - shown.len();
+            let more = if more > 0 { format!(" +{more} (bifurc mocks list)") } else { String::new() };
+            lines.push(format!(
+                "mocks {}{more} · change: bifurc mocks update <name> -d '<body>' (only what is given changes; \
+                 mocks show <name> prints it) · add: bifurc mocks create /path -d '<body>'",
+                shown.join(", ")
+            ));
         }
         lines
     }
@@ -1384,6 +1420,25 @@ mocks 1 on · mock server :4010 · capture 143/200 paused · cookies 1 domain"
             json!({"name": "dev", "active": true, "baseUrl": "http://localhost:3000", "login": "R1"})
         );
         assert_eq!(parsed["requests"].as_array().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn status_lists_the_mocks_with_the_command_that_changes_one() {
+        let mocks = json!({"entities": [
+            {"id": "m1", "name": "List notifications", "method": "get", "urlPattern": "/api/notifications"},
+            {"id": "m2", "name": "Mark read", "method": "POST", "urlPattern": "/api/notifications/:id/read"},
+        ]});
+        let answers = vec![("config.get", Ok(config())), ("entity.list", Ok(mocks))];
+        let (out, _) = run(&["status"], answers, status);
+        let out = out.unwrap();
+        let line = out.lines().find(|l| l.starts_with("mocks List")).unwrap_or_else(|| panic!("{out}"));
+        assert!(
+            line.starts_with(
+                "mocks List notifications (GET /api/notifications off), Mark read (POST /api/notifications/:id/read off) \
+                 · change: bifurc mocks update <name> -d '<body>'"
+            ),
+            "{line}"
+        );
     }
 
     #[test]

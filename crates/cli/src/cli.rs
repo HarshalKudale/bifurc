@@ -25,7 +25,7 @@ use crate::{
     setup,
     supervisor::{RESTART_TIMEOUT, START_TIMEOUT, STOP_TIMEOUT, restart_engine, start_engine, stop_engine},
     types, update,
-    usage::{OVERVIEW, USAGE, canonical_group, examples, group_usage, group_usage_long},
+    usage::{OVERVIEW, USAGE, canonical_group, examples, group_usage, group_usage_long, group_usage_short},
     vault, wait, webhooks,
 };
 
@@ -305,7 +305,7 @@ pub fn run_with_env(
             _ if one_verb.is_some() => one_verb,
             _ if more => None,
             Some(topic) if long => group_usage_long(topic),
-            Some(topic) => group_usage(topic),
+            Some(topic) => group_usage_short(topic),
             None => None,
         };
         // `bifurc help csrf`, `bifurc help env password`: the lines of every help that hold the words.
@@ -509,7 +509,7 @@ mod tests {
         for argv in [vec!["mocks", "--help"], vec!["help", "mocks"], vec!["mock", "-h"]] {
             let outcome = go(&argv);
             assert_eq!(outcome.code, 0, "{argv:?}");
-            assert_eq!(outcome.stdout, format!("{}\n", group_usage("mocks").unwrap()));
+            assert_eq!(outcome.stdout, format!("{}\n", group_usage_short("mocks").unwrap()));
         }
         // A verb after the group: only that verb's rows, in full.
         for argv in

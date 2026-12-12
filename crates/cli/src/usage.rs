@@ -1074,6 +1074,116 @@ pub fn group_usage_long(group: &str) -> Option<String> {
     group_usage_of(group, true)
 }
 
+/// `bifurc mocks --help`: the group in about a screen. Each verb on one line with its arguments (no
+/// description), the options of its verbs folded into one line, the group's examples; the rest is one
+/// command away (`bifurc mocks update --help` for a verb, `--long` for everything).
+pub fn group_usage_short(group: &str) -> Option<String> {
+    let text = group_usage(group)?;
+    let name = canonical_group(group);
+    let mut out: Vec<String> = Vec::new();
+    let mut rows: Vec<String> = Vec::new();
+    let mut options: Vec<String> = Vec::new();
+    let mut examples: Vec<String> = Vec::new();
+    // A row under a paragraph ("Body of a rest request", "Scenarios: …") belongs to that note, not the verbs.
+    let mut under_note = false;
+    for (i, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if i == 0 {
+            out.push(line.to_string());
+            continue;
+        }
+        if trimmed.is_empty() {
+            under_note = false;
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            under_note = true;
+            continue;
+        }
+        // The signature ends where its description column starts (three spaces or more).
+        let signature = trimmed.split("   ").next().unwrap_or(trimmed).trim_end();
+        let shorten = |text: &str, at: usize| -> String {
+            if text.chars().count() <= at {
+                text.to_string()
+            } else {
+                format!("{}…", text.chars().take(at - 1).collect::<String>().trim_end())
+            }
+        };
+        if indent != 2 {
+            // The arguments of a long signature go on under it ("[-d, --data <text> | --body-file <f>]").
+            if trimmed.starts_with('[')
+                && !under_note
+                && let Some(last) = rows.last_mut()
+            {
+                last.push(' ');
+                last.push_str(signature);
+            }
+            continue;
+        }
+        // A sentence at the rows' indent ("Every node has …", "op is one of …") is a note too.
+        let mut words = signature.split_whitespace();
+        let first = words.next().unwrap_or_default();
+        let prose = !first.starts_with('-')
+            && (first.starts_with(|c: char| c.is_ascii_uppercase())
+                || words.next().is_some_and(|word| word.chars().all(|c| c.is_ascii_alphabetic())));
+        if prose && !trimmed.starts_with("bifurc ") {
+            under_note = true;
+            continue;
+        }
+        if trimmed.starts_with("bifurc ") {
+            if examples.len() < 2 {
+                examples.push(format!("  {}", shorten(trimmed, 110)));
+            }
+        } else if trimmed.starts_with('-') {
+            let option = shorten(signature, 32);
+            if !options.contains(&option) {
+                options.push(option);
+            }
+        } else if !under_note {
+            rows.push(format!("  {signature}"));
+        }
+    }
+    // A group with no verbs (curl: its help is its options) is short already.
+    if rows.is_empty() {
+        return Some(text);
+    }
+    {
+        out.push(String::new());
+        for row in rows {
+            out.push(if row.chars().count() <= 150 {
+                row
+            } else {
+                format!("{}…", row.chars().take(149).collect::<String>().trim_end())
+            });
+        }
+    }
+    if !options.is_empty() {
+        out.push(String::new());
+        let mut line = String::from("options:");
+        for option in options {
+            if line.len() + option.len() > 104 {
+                out.push(line);
+                line = String::from("        ");
+            }
+            line.push(' ');
+            line.push_str(&option);
+            line.push_str(" ·");
+        }
+        out.push(line.trim_end_matches(" ·").to_string());
+    }
+    if !examples.is_empty() {
+        out.push(String::new());
+        out.push("e.g.".to_string());
+        out.extend(examples);
+    }
+    out.push(String::new());
+    out.push(format!(
+        "One verb in full: bifurc {name} <verb> --help · everything, with notes: bifurc {name} --help --long"
+    ));
+    Some(out.join("\n"))
+}
+
 /// `bifurc mocks update --help`, `bifurc help mocks update`: the rows of that one verb, in full, instead of the
 /// whole group. `None` when the group has no such verb.
 pub fn verb_usage(group: &str, verb: &str) -> Option<String> {
@@ -1120,7 +1230,10 @@ pub fn verb_usage(group: &str, verb: &str) -> Option<String> {
         return None;
     }
     let group = canonical_group(group);
-    Some(format!("Usage: bifurc {group} {verb} …\n\n{}\n\n(the whole group: bifurc {group} --help)", rows.join("\n")))
+    Some(format!(
+        "Usage: bifurc {group} {verb} …\n\n{}\n\n(the whole group: bifurc {group} --help --long)",
+        rows.join("\n")
+    ))
 }
 
 fn group_usage_of(group: &str, long: bool) -> Option<String> {
@@ -1484,6 +1597,41 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("{group}"));
             assert!(line.split([' ', '|', '[', ']']).any(|word| word == name), "{group} {name} is not in the overview");
             assert!(group_usage(group).unwrap().contains(&format!("\n  {name}")), "{group} {name} is not in its help");
+        }
+    }
+
+    #[test]
+    fn a_group_help_is_short_and_keeps_each_verb_its_options_and_where_the_rest_is() {
+        let mocks = group_usage_short("mocks").unwrap();
+        assert!(mocks.len() < 1300, "{}", mocks.len());
+        assert!(
+            mocks.contains("\n  update <id|name> [--url <pattern>]") && mocks.contains("[-d, --data <text>"),
+            "{mocks}"
+        );
+        assert!(mocks.contains("{{path.id}}") && mocks.ends_with("bifurc mocks --help --long"), "{mocks}");
+        assert!(!mocks.contains("Scenarios:") && !mocks.contains("error500"), "{mocks}");
+        let requests = group_usage_short("requests").unwrap();
+        for wanted in [
+            "\n  send <id|name>",
+            "\n  reflect <address>",
+            "--var KEY=VALUE",
+            "--pages page",
+            "--body",
+            "--select <jq>",
+        ] {
+            assert!(requests.contains(wanted), "{wanted}: {requests}");
+        }
+        assert!(!requests.contains("\n  rest "), "{requests}");
+        let flows = group_usage_short("flows").unwrap();
+        assert!(flows.contains("\n  run <id|name>") && !flows.contains("Every node"), "{flows}");
+        // curl has no verbs: its help is its options, whole.
+        assert_eq!(group_usage_short("curl"), group_usage("curl"));
+        // Every verb a group's help lists is still on a line of the short one.
+        for verb in direct::verbs() {
+            let (group, name) = (verb.words[0], verb.words[1]);
+            if let Some(short) = group_usage_short(group) {
+                assert!(short.contains(&format!("\n  {name}")), "{group} {name}: {short}");
+            }
         }
     }
 
