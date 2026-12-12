@@ -767,6 +767,13 @@ pub fn status(ctx: &mut Context) -> Result<String> {
     {
         config["activeEnvironmentId"] = json!(id);
     }
+    // What a second run needs without reading help: the environments, their base URLs and logins, and the
+    // saved requests by name.
+    let saved: Vec<Value> = ctx
+        .request("entity.list", json!({ "workspaceId": chosen_id, "kind": "requests" }))
+        .map(|listed| entities(&listed))
+        .unwrap_or_default();
+    let known = known_setup(parts.config.as_ref(), &saved);
     let mut value = json!({
         "engine": info.raw,
         "server": parts.server,
@@ -786,6 +793,8 @@ pub fn status(ctx: &mut Context) -> Result<String> {
     value["webhooks"] = parts.webhooks.as_ref().map_or(Value::Null, |w| w["listeners"].clone());
     value["faults"] = parts.faults.as_ref().map_or(Value::Null, |f| f["faults"].clone());
     value["approvals"] = parts.approvals.as_ref().map_or(Value::Null, |a| a["pending"].clone());
+    value["environments"] = json!(known.environments);
+    value["requests"] = json!(known.requests);
     Ok(ctx.print(&value, || {
         let text = describe_status(&info, &chosen, &parts);
         // Say what picked the workspace when it was not the app's, and the app's when they differ.
@@ -802,12 +811,90 @@ pub fn status(ctx: &mut Context) -> Result<String> {
                 text.replacen(&picked, &note, 1)
             }
         };
-        match (&session, text.split_once('\n')) {
+        let text = match (&session, text.split_once('\n')) {
             (None, _) => text,
             (Some(name), Some((first, rest))) => format!("{first} · session {name}\n{rest}"),
             (Some(name), None) => format!("{text} · session {name}"),
-        }
+        };
+        known.lines().into_iter().fold(text, |text, line| format!("{text}\n{line}"))
     }))
+}
+
+/// The environments and saved requests `status` lists, for the run that comes back to a workspace.
+struct Known {
+    /// `{ name, active, baseUrl?, login? }` each.
+    environments: Vec<Value>,
+    requests: Vec<String>,
+}
+
+/// The variable an environment's address is most likely in.
+const BASE_KEYS: [&str; 7] = ["baseurl", "base_url", "apiurl", "api_url", "url", "host", "server"];
+
+fn known_setup(config: Option<&Value>, saved: &[Value]) -> Known {
+    let name_of = |id: &str| saved.iter().find(|r| id_of(r) == id).map(|r| js_template(r.get("name")));
+    let active = config.and_then(|c| c["activeEnvironmentId"].as_str()).unwrap_or_default();
+    let environments = config
+        .and_then(|c| c["environments"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|e| e["id"] != "__global__")
+        .map(|e| {
+            let variables = e["variables"].as_array().cloned().unwrap_or_default();
+            let base = BASE_KEYS.iter().find_map(|wanted| {
+                variables.iter().find(|v| v["key"].as_str().is_some_and(|k| k.eq_ignore_ascii_case(wanted)))
+            });
+            let login = e["auth"]["login"]["id"].as_str().map(|id| name_of(id).unwrap_or_else(|| id.to_string()));
+            let mut row = json!({ "name": e["name"], "active": e["id"].as_str() == Some(active) });
+            if let Some(base) = base.and_then(|v| v["value"].as_str()) {
+                row["baseUrl"] = json!(base);
+            }
+            if let Some(login) = login {
+                row["login"] = json!(login);
+            }
+            row
+        })
+        .collect();
+    let requests = saved.iter().map(|r| js_template(r.get("name"))).collect();
+    Known { environments, requests }
+}
+
+impl Known {
+    /// `envs dev* http://localhost:3000 (login Login) · staging …` and `saved Login, List tasks (+3: …)`.
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        // One environment with nothing more to say is already the first line's `env <name>`.
+        let telling = self.environments.iter().any(|e| e.get("baseUrl").is_some() || e.get("login").is_some());
+        if self.environments.len() > 1 || telling {
+            let shown: Vec<String> = self
+                .environments
+                .iter()
+                .take(6)
+                .map(|e| {
+                    let mut text = js_template(e.get("name"));
+                    if e["active"] == true {
+                        text.push('*');
+                    }
+                    if let Some(base) = e["baseUrl"].as_str() {
+                        text = format!("{text} {base}");
+                    }
+                    if let Some(login) = e["login"].as_str() {
+                        text = format!("{text} (login {login})");
+                    }
+                    text
+                })
+                .collect();
+            let more = self.environments.len().saturating_sub(shown.len());
+            let more = if more > 0 { format!(" · +{more} (bifurc env list)") } else { String::new() };
+            lines.push(format!("envs {}{more}", shown.join(" · ")));
+        }
+        if !self.requests.is_empty() {
+            let shown: Vec<&str> = self.requests.iter().take(8).map(String::as_str).collect();
+            let more = self.requests.len() - shown.len();
+            let more = if more > 0 { format!(" +{more} (bifurc requests list)") } else { String::new() };
+            lines.push(format!("saved {}{more} · send: bifurc requests send <name>", shown.join(", ")));
+        }
+        lines
+    }
 }
 
 #[cfg(test)]
@@ -1251,6 +1338,38 @@ mocks 1 on · mock server :4010 · capture 143/200 paused · cookies 1 domain"
         );
         assert_eq!(parsed["capture"], json!({"count": 143, "paused": true}));
         assert_eq!(parsed["mockServers"], json!([{"port": 4010}]));
+    }
+
+    #[test]
+    fn status_lists_the_environments_and_the_saved_requests_a_second_run_needs() {
+        let mut cfg = config();
+        cfg["activeEnvironmentId"] = json!("e1");
+        cfg["environments"] = json!([
+            {"id": "__global__", "name": "Global", "variables": [{"key": "baseUrl", "value": "http://g"}]},
+            {"id": "e1", "name": "dev", "variables": [{"key": "token", "value": "x"}, {"key": "baseUrl", "value": "http://localhost:3000"}],
+             "auth": {"login": {"kind": "request", "id": "r1"}}},
+            {"id": "e2", "name": "staging", "variables": [{"key": "BASE_URL", "value": "https://staging.test"}]},
+            {"id": "e3", "name": "qa", "variables": []},
+        ]);
+        let requests: Vec<Value> = (1..=10).map(|n| json!({"id": format!("r{n}"), "name": format!("R{n}")})).collect();
+        let answers = vec![("config.get", Ok(cfg)), ("entity.list", Ok(json!({"entities": requests})))];
+        let (out, _) = run(&["status"], answers.clone(), status);
+        let out = out.unwrap();
+        let lines: Vec<&str> = out.lines().skip(2).collect();
+        assert_eq!(
+            lines,
+            [
+                "envs dev* http://localhost:3000 (login R1) · staging https://staging.test · qa",
+                "saved R1, R2, R3, R4, R5, R6, R7, R8 +2 (bifurc requests list) · send: bifurc requests send <name>",
+            ]
+        );
+        let (out, _) = run(&["status", "--json"], answers, status);
+        let parsed: Value = serde_json::from_str(&out.unwrap()).unwrap();
+        assert_eq!(
+            parsed["environments"][0],
+            json!({"name": "dev", "active": true, "baseUrl": "http://localhost:3000", "login": "R1"})
+        );
+        assert_eq!(parsed["requests"].as_array().unwrap().len(), 10);
     }
 
     #[test]
