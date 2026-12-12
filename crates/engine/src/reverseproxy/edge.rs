@@ -19,8 +19,9 @@ use crate::{
     certificates::{apply_settings, listener_server_config},
     kernel::traffic::{RequestLogEntry, emit_log, forwarded_headers, traceparent_trace_id},
     mocks::{
-        UpstreamResponse, add_cors, cors_preflight, is_fully_mocked, is_streaming_mock, match_mock,
-        merge_mock_with_upstream, resolve_mock_only_response, serve_mock, serve_resolved_response,
+        MockRequest, UpstreamResponse, add_cors, cors_preflight, fill_response, is_fully_mocked, is_streaming_mock,
+        match_mock, merge_mock_with_upstream, mock_params, resolve_mock_only_response, serve_mock,
+        serve_resolved_response,
     },
     proxy::{
         LiveLog, error_entry,
@@ -233,6 +234,15 @@ async fn route<W: AsyncRead + AsyncWrite + Unpin>(
         let mock_target = Some(format!("mock:{}", mock.id));
         if is_fully_mocked(mock) {
             let mut resolved = resolve_mock_only_response(mock, env);
+            let matched_url = if match_mock(mocks, method, &url, env).is_some() { &url } else { &http_url };
+            let asked = MockRequest {
+                method,
+                url: matched_url,
+                headers: &headers,
+                body,
+                params: mock_params(mock, matched_url, env, false),
+            };
+            fill_response(&mut resolved, &asked);
             add_cors(&mut resolved.headers, &headers);
             emit_log(&crate::proxy::finished_entry(
                 &base,

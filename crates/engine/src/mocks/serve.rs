@@ -21,8 +21,10 @@ use tokio::{
 };
 
 use super::{
-    add_cors, cors_preflight, is_fully_mocked, is_streaming_mock, merge_mock_with_upstream, resolve_mock_only_response,
-    serve_mock, serve_resolved_response, write_response,
+    MockRequest, add_cors, cors_preflight, fill_response, is_fully_mocked, is_streaming_mock, merge_mock_with_upstream,
+    mock_params,
+    pattern::{plain_params, regex_params},
+    resolve_mock_only_response, serve_mock, serve_resolved_response, write_response,
 };
 use crate::{
     env::resolve_vars_in,
@@ -99,16 +101,25 @@ fn match_local<'a>(
             origins.push(origin.to_string());
         }
     }
-    mocks.iter().zip(&patterns).find_map(|(mock, pattern)| {
-        let hit = mock.enabled
-            && (mock.method == "*" || mock.method.eq_ignore_ascii_case(method))
-            && if mock.use_regex {
+    let candidates = || {
+        mocks
+            .iter()
+            .zip(&patterns)
+            .filter(|(mock, _)| mock.enabled && (mock.method == "*" || mock.method.eq_ignore_ascii_case(method)))
+    };
+    candidates()
+        .find(|(mock, pattern)| {
+            if mock.use_regex {
                 origins.iter().any(|origin| crate::utils::regex::is_match(pattern, &format!("{origin}{target}")))
+                    || regex_params(pattern, target).is_some()
             } else {
                 path_of(pattern) == target
-            };
-        hit.then_some(mock)
-    })
+            }
+        })
+        .or_else(|| {
+            candidates().find(|(mock, pattern)| !mock.use_regex && plain_params(pattern, target, true).is_some())
+        })
+        .map(|(mock, _)| mock)
 }
 
 fn edit_distance(a: &str, b: &str) -> usize {
@@ -247,6 +258,15 @@ async fn handle(served: Arc<Served>, bound: SocketAddr, mut socket: TcpStream) {
         let _ = serve_resolved_response(&mut socket, &resolved).await;
     } else if let Some(mock) = mock {
         let mut resolved = resolve_mock_only_response(mock, env);
+        let url = format!("http://{host}{target}");
+        let asked = MockRequest {
+            method: &head.method,
+            url: &url,
+            headers: &request,
+            body: &body,
+            params: mock_params(mock, &target, env, true),
+        };
+        fill_response(&mut resolved, &asked);
         add_cors(&mut resolved.headers, &request);
         emit_log(&finished_entry(
             &base,
@@ -480,8 +500,8 @@ mod tests {
         // A regex mock is tried against the origins the plain patterns name.
         assert!(get(port, "/items/7").await.starts_with("HTTP/1.1 201 "));
         assert!(get(port, "/items/x").await.starts_with("HTTP/1.1 404 "));
-        // The query is part of what a plain pattern matches.
-        assert!(get(port, "/orders?x=1").await.starts_with("HTTP/1.1 404 "));
+        // A plain pattern without a query answers whatever query the request has; one with a query needs it.
+        assert!(get(port, "/orders?x=1").await.starts_with("HTTP/1.1 201 "));
 
         let entry = logs.of(port, "/orders").await;
         assert_eq!(entry["origin"], "server");
@@ -492,6 +512,36 @@ mod tests {
         sync_enabled_set("ws1", "mocks", "m1", false).unwrap();
         sync_enabled_set("ws1", "mocks", "m2", true).unwrap();
         assert!(get(port, "/orders").await.ends_with("[]"));
+        call(&registry, "mocks.serveStop", json!({ "port": port })).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn path_parameters_match_any_id_and_the_answer_quotes_it() {
+        let _root = scratch_data_root();
+        put(
+            "read",
+            "Mark read",
+            "/api/notifications/:id/read",
+            json!({
+                "method": "POST",
+                "responseStatus": 200,
+                "responseBody": "{\"id\":\"{{path.id}}\",\"read\":true}",
+                "responseHeaders": { "content-type": "application/json" },
+            }),
+        );
+        put("anchored", "Anchored", "^/api/unread$", json!({ "useRegex": true, "responseBody": "{\"unread\":4}" }));
+        let registry = registry();
+        let port = start(&registry, json!({})).await;
+        for id in ["n1", "zz9"] {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let request = format!("POST /api/notifications/{id}/read HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n");
+            tokio::io::AsyncWriteExt::write_all(&mut stream, request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut answer).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+            assert!(answer.ends_with(&format!("{{\"id\":\"{id}\",\"read\":true}}")), "{answer}");
+        }
+        assert!(get(port, "/api/unread").await.ends_with("{\"unread\":4}"));
         call(&registry, "mocks.serveStop", json!({ "port": port })).await.unwrap();
     }
 

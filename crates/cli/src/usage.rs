@@ -286,6 +286,12 @@ A mock created here is the whole response: nothing is asked of the real server.
 
 --method takes * for any method.
 
+Patterns: /api/items/:id (or {id}) matches any id, * one segment, ** the rest; a pattern without ?query
+matches any query. --regex is tried on the whole URL and on the path alone (^/api/x$ works); named groups
+(?<id>...) are parameters. The answer can quote the request: {{path.id}} {{query.page}} {{header.x-y}}
+{{body}} {{body.user.name}} {{method}} {{url}}, e.g.
+  bifurc mocks create /api/notifications/:id/read --method POST -d '{\"id\":\"{{path.id}}\",\"read\":true}'
+
 Scenarios: the mocks of one call (same method and URL pattern) are the answers of that call, one enabled.
 The one named plainly is `default`; a scenario is named \"<default name> · <scenario>\" (Get orders · empty).
 A scenario that does not exist and is a preset is created from the default mock, then switched on:
