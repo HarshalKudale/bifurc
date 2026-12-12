@@ -336,6 +336,7 @@ mod tests {
             data_dir: Some(dir.path().to_string_lossy().into_owned()),
             no_start: true,
             session: None,
+            workspace: None,
             env_data_dir: None,
         };
         (dir, Server::new(settings, all_tools))

@@ -932,11 +932,6 @@ pub fn run(ctx: &mut Context, verb: &Verb) -> Result<String> {
     let listed = verb.args.iter().any(|arg| arg.take == Take::List);
     let operands = if listed { 1000 } else { verb.args.iter().filter(|arg| arg.operand).count() };
     ctx.accept(&flags, operands)?;
-    if verb.scope == Scope::Active && args.flag("workspace").is_some() {
-        return Err(CliError::msg(format!(
-            "\"{command}\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace"
-        )));
-    }
 
     // What needs nothing of the engine is read first, so a bad argument changes nothing.
     let mut payload: Value = if verb.fixed.is_empty() {
@@ -971,6 +966,14 @@ pub fn run(ctx: &mut Context, verb: &Verb) -> Result<String> {
         return Err(CliError::usage(format!("\"{command}\" cannot be undone: add --yes to do it")));
     }
 
+    // Only now is the engine asked: whether another workspace than the active one is named.
+    if verb.scope == Scope::Active {
+        ctx.active_only(|| {
+            format!(
+                "\"{command}\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace"
+            )
+        })?;
+    }
     let workspace = match verb.scope {
         Scope::Engine => None,
         Scope::Workspace | Scope::Active => Some(workspace_id(ctx)?),
@@ -1136,19 +1139,21 @@ mod tests {
         );
 
         let argv = ["env", "create", "Staging", "--workspace", "w2"];
-        let (_, calls) = go(&argv, vec![("entity.create", Ok(json!({"id": "e9"})))]);
+        let (_, calls) = go(&argv, vec![("config.get", Ok(config())), ("entity.create", Ok(json!({"id": "e9"})))]);
         assert_eq!(
-            calls,
-            [(
-                "entity.create".to_string(),
-                json!({"kind": "environments", "entity": {"variables": [], "name": "Staging"}, "workspaceId": "w2"})
-            )]
+            payloads(&calls, "entity.create"),
+            [json!({"kind": "environments", "entity": {"variables": [], "name": "Staging"}, "workspaceId": "w2"})]
         );
 
         let argv = ["capture", "remove", "#a1", "bbbb2", "--workspace", "w1"];
         let entries = json!({"entries": [{"id": "xxxxa1"}, {"id": "bbbb2"}]});
-        let (_, calls) = go(&argv, vec![("capture.list", Ok(entries)), ("capture.remove", Ok(json!({"ok": true})))]);
-        assert_eq!(calls[1].1, json!({"ids": ["xxxxa1", "bbbb2"], "workspaceId": "w1"}));
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("capture.list", Ok(entries)),
+            ("capture.remove", Ok(json!({"ok": true}))),
+        ];
+        let (_, calls) = go(&argv, answers);
+        assert_eq!(payloads(&calls, "capture.remove"), [json!({"ids": ["xxxxa1", "bbbb2"], "workspaceId": "w1"})]);
 
         let argv = ["settings", "update", "--port", "8081", "--https", "true"];
         let (_, calls) = go(&argv, vec![("settings.update", Ok(json!({"ok": true})))]);
@@ -1170,10 +1175,6 @@ mod tests {
             (vec!["cookies", "configure", "--clear", "yes"], "clear must be true or false, not \"yes\""),
             (vec!["capture", "remove"], "missing <entry>: The ids of the entries. (see: bifurc capture --help)"),
             (vec!["sync", "discard", "mocks/a.json"], "\"sync discard\" cannot be undone: add --yes to do it"),
-            (
-                vec!["mocks", "delete", "m1", "--workspace", "w2"],
-                "\"mocks delete\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace",
-            ),
         ] {
             let (out, calls) = go(&argv, vec![]);
             assert_eq!(out.unwrap_err().line(), format!("bifurc: {expected}"), "{argv:?}");
@@ -1181,6 +1182,22 @@ mod tests {
         }
         let (out, _) = go(&["flows", "create", "--data", "{oops"], vec![]);
         assert!(out.unwrap_err().line().starts_with("bifurc: --data is not valid JSON"));
+    }
+
+    #[test]
+    fn a_verb_of_the_active_workspace_refuses_another_but_takes_the_active_one_by_name() {
+        let refusal = "\"mocks delete\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace";
+        let (out, calls) = go(&["mocks", "delete", "m1", "--workspace", "w2"], vec![("config.get", Ok(config()))]);
+        assert_eq!(out.unwrap_err().line(), format!("bifurc: {refusal}"));
+        assert!(calls.iter().all(|(command, _)| command == "config.get"), "{calls:?}");
+        // Naming the active workspace, here by its name, is no reason to refuse.
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("entity.list", Ok(json!({"entities": [{"id": "m1", "name": "Login"}]}))),
+            ("entity.delete", Ok(json!({"ok": true}))),
+        ];
+        let (_, calls) = go(&["mocks", "delete", "m1", "-w", "default"], answers);
+        assert_eq!(payloads(&calls, "entity.delete").len(), 1, "{calls:?}");
     }
 
     #[test]
@@ -1252,8 +1269,13 @@ mod tests {
             "--workspace",
             "w1",
         ];
-        let answers = vec![("blob.put", Ok(json!({"blobId": "b1"}))), ("import.commit", Ok(json!({"ok": true})))];
-        let (_, calls) = go(&argv, answers);
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("blob.put", Ok(json!({"blobId": "b1"}))),
+            ("import.commit", Ok(json!({"ok": true}))),
+        ];
+        let (_, mut calls) = go(&argv, answers);
+        calls.retain(|(command, _)| command != "config.get");
         assert_eq!(calls[0].1["data"], "e30=");
         assert_eq!(calls[0].1["filename"], "collection.json");
         assert_eq!(calls[1].1, json!({"kind": "requests", "format": "postman", "workspaceId": "w1", "blobId": "b1"}));

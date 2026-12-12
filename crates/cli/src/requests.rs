@@ -962,7 +962,7 @@ pub fn requests(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Answer, config, payloads, run, sub};
+    use crate::testing::{Answer, config, naming, past_lookup, payloads, run, sub};
 
     fn listing(entities: Value) -> Result<Value> {
         Ok(json!({ "entities": entities }))
@@ -1598,13 +1598,14 @@ mod tests {
 
     #[test]
     fn send_inline_sends_the_whole_request() {
-        let argv = ["requests", "send", "--url", "http://x", "-X", "put", "-H", "a: 1", "-d", "hi", "-w", "w3"];
+        let argv = ["requests", "send", "--url", "http://x", "-X", "put", "-H", "a: 1", "-d", "hi", "-w", "w2"];
         let response = json!({"status": 201, "durationMs": 1, "headers": {}, "body": ""});
-        let (out, calls) = run(&argv, vec![("request.send", Ok(response))], |c| requests(c, sub(&argv)));
+        let (out, calls) = run(&argv, naming(vec![("request.send", Ok(response))]), |c| requests(c, sub(&argv)));
+        let calls = past_lookup(calls);
         assert!(out.unwrap().starts_with("201 Created"));
         assert_eq!(
             calls[0].1,
-            json!({"workspaceId": "w3", "scripts": {},
+            json!({"workspaceId": "w2", "scripts": {},
                    "request": {"method": "PUT", "url": "http://x", "headers": {"a": "1"}, "body": "hi"}})
         );
     }
@@ -1628,7 +1629,8 @@ mod tests {
             "w1",
         ];
         let reply = json!({"ok": true, "status": 0, "durationMs": 3, "metadata": {"m": "1"}, "responses": ["{}"]});
-        let (out, calls) = run(&argv, vec![("grpc.send", Ok(reply))], |c| requests(c, sub(&argv)));
+        let (out, calls) = run(&argv, naming(vec![("grpc.send", Ok(reply))]), |c| requests(c, sub(&argv)));
+        let calls = past_lookup(calls);
         assert_eq!(out.unwrap(), "gRPC OK · 3ms · 1 message");
         assert_eq!(
             calls[0],
@@ -1642,7 +1644,8 @@ mod tests {
 
         let argv = ["requests", "send", "-t", "graphql", "--url", "http://x/g", "--query", "{a}", "-w", "w1"];
         let reply = json!({"status": 200, "durationMs": 1, "headers": {}, "body": "{}"});
-        let (_, calls) = run(&argv, vec![("graphql.send", Ok(reply.clone()))], |c| requests(c, sub(&argv)));
+        let (_, calls) = run(&argv, naming(vec![("graphql.send", Ok(reply.clone()))]), |c| requests(c, sub(&argv)));
+        let calls = past_lookup(calls);
         assert_eq!(
             calls[0].1,
             json!({"workspaceId": "w1", "request": {
@@ -1651,7 +1654,8 @@ mod tests {
 
         let argv =
             ["requests", "send", "-t", "soap", "--url", "http://x/s", "--action", "urn:A", "-d", "<a/>", "-w", "w1"];
-        let (_, calls) = run(&argv, vec![("soap.send", Ok(reply))], |c| requests(c, sub(&argv)));
+        let (_, calls) = run(&argv, naming(vec![("soap.send", Ok(reply))]), |c| requests(c, sub(&argv)));
+        let calls = past_lookup(calls);
         assert_eq!(
             calls[0].1,
             json!({"workspaceId": "w1", "request": {
@@ -2012,9 +2016,10 @@ no"
             ("--body-file", file.as_str(), "{\"a\":1}"),
             ("--data", at_file.as_str(), "{\"a\":1}"),
         ] {
-            let argv = ["requests", "send", "--url", "http://x", flag, value, "-w", "w3"];
-            let (_, calls) = run(&argv, vec![("request.send", Ok(response.clone()))], |c| requests(c, sub(&argv)));
-            assert_eq!(calls[0].1["request"]["body"], expected, "{flag}");
+            let argv = ["requests", "send", "--url", "http://x", flag, value, "-w", "w2"];
+            let answers = naming(vec![("request.send", Ok(response.clone()))]);
+            let (_, calls) = run(&argv, answers, |c| requests(c, sub(&argv)));
+            assert_eq!(past_lookup(calls)[0].1["request"]["body"], expected, "{flag}");
         }
         // `--body` is still the request body outside of a send.
         let argv = ["requests", "create", "--url", "http://x", "--body", "b"];
@@ -2084,11 +2089,11 @@ no"
 
     #[test]
     fn an_unsaved_websocket_connects_to_the_url_given() {
-        let answers = vec![
+        let answers = naming(vec![
             ("ws.status", socket("connected", json!([]))),
             ("ws.connect", Ok(json!({"ok": true}))),
             ("ws.disconnect", Ok(json!({"ok": true}))),
-        ];
+        ]);
         // The first status is asked before connecting; the fake says "connected", so nothing is connected here.
         let argv = ["requests", "send", "-t", "ws", "--url", "ws://x/feed", "-H", "a: 1", "--wait", "0", "-w", "w1"];
         let (out, calls) = run(&argv, answers, |c| requests(c, sub(&argv)));

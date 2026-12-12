@@ -25,7 +25,7 @@ Runs requests, mocks, flows and the proxies of a Bifurc workspace; starts an eng
   settings, tls, services, engine, update, call, commands
 
 Options
-  --json  --data-dir <path>  -w, --workspace <id>  --session <name> (or BIFURC_SESSION)  --no-start  -h, --help
+  --json  --data-dir <path>  -w, --workspace <name>  --session <name> (or BIFURC_SESSION)  --no-start  -h, --help
 
   bifurc help <group>             The verbs and options of a group
   bifurc help <group> --examples  Examples
@@ -116,7 +116,9 @@ Anything else
 
 Options
   --data-dir <path>    Default: the desktop app's data directory (or BIFURC_DATA_DIR)
-  -w, --workspace <id> Default: the active workspace
+  -w, --workspace <id|name>
+                       The workspace to act on, by id or name (or BIFURC_WORKSPACE). Default: the active one, which the
+                       desktop app shows. `bifurc status` says which workspace a command acts on, and why
   --session <name>     Work in a named session: its own cookie jar, runtime variables and environment (or
                        BIFURC_SESSION). Without one you share the desktop app's jar and selected environment
   --no-start           Fail instead of starting an engine when none is running

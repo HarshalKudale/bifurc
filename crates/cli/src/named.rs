@@ -13,11 +13,11 @@ use crate::{
 };
 
 /// The payload of a session command: the workspace only when `--workspace` names one (else the active one).
-fn scoped(ctx: &Context) -> Value {
-    match ctx.args.flag("workspace") {
-        Some(workspace) => json!({ "workspaceId": workspace }),
+fn scoped(ctx: &mut Context) -> Result<Value> {
+    Ok(match ctx.named_workspace()? {
+        Some((workspace, _)) => json!({ "workspaceId": workspace }),
         None => json!({}),
-    }
+    })
 }
 
 fn plural(count: usize, what: &str) -> String {
@@ -30,7 +30,8 @@ pub fn session(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
     match sub.unwrap_or("show") {
         "show" => {
             ctx.accept(&[], 0)?;
-            let got = ctx.request("session.get", scoped(ctx))?;
+            let scope = scoped(ctx)?;
+            let got = ctx.request("session.get", scope)?;
             // The environment goes by its name; an id that names none (deleted since) is shown as it is.
             let env = match got["environmentId"].as_str() {
                 Some(id) => {
@@ -58,7 +59,8 @@ pub fn session(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
         }
         "reset" => {
             ctx.accept(&[], 0)?;
-            ctx.request("session.reset", scoped(ctx))?;
+            let scope = scoped(ctx)?;
+            ctx.request("session.reset", scope)?;
             let done = match &name {
                 Some(name) => format!("session {name} reset: cookies, variables and environment cleared"),
                 None => "session default: runtime variables cleared (the app's jar and environment are untouched)"
@@ -76,7 +78,8 @@ pub fn vars(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
     match sub.unwrap_or("list") {
         "list" => {
             ctx.accept(&["reveal"], 0)?;
-            let mut got = ctx.request("session.get", scoped(ctx))?;
+            let scope = scoped(ctx)?;
+            let mut got = ctx.request("session.get", scope)?;
             let reveal = revealed(args);
             let mut rows = Vec::new();
             for variable in got["variables"].as_array_mut().into_iter().flatten() {
@@ -102,7 +105,7 @@ pub fn vars(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
                 };
             }
             let names = variables.keys().cloned().collect::<Vec<_>>().join(", ");
-            let mut payload = scoped(ctx);
+            let mut payload = scoped(ctx)?;
             payload["variables"] = Value::Object(variables);
             let done = ctx.request("session.setVariables", payload)?;
             Ok(ctx.print(&done, || format!("set {names}")))
@@ -110,7 +113,7 @@ pub fn vars(ctx: &mut Context, sub: Option<&str>) -> Result<String> {
         "clear" => {
             ctx.accept(&[], 1000)?;
             let keys: Vec<&String> = args.positionals.iter().skip(2).collect();
-            let mut payload = scoped(ctx);
+            let mut payload = scoped(ctx)?;
             if !keys.is_empty() {
                 payload["keys"] = json!(keys);
             }
@@ -171,7 +174,7 @@ pub fn evaluate(specs: &[String], status: u16, body: Option<&Value>) -> Result<E
 
 /// Keep `pairs` as variables of the current session.
 pub fn store(ctx: &mut Context, pairs: &[(String, String)]) -> Result<()> {
-    let mut payload = scoped(ctx);
+    let mut payload = scoped(ctx)?;
     payload["variables"] = Value::Object(pairs.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
     ctx.request("session.setVariables", payload).map(|_| ())
 }
@@ -229,8 +232,10 @@ apiToken  ••••(4)"
         );
         assert!(calls.len() == 1);
 
-        let (out, calls) =
-            go(&["vars", "set", "a=1", "b=x=y", "-w", "w2"], vec![("session.setVariables", Ok(json!({"ok": true})))]);
+        let (out, calls) = go(
+            &["vars", "set", "a=1", "b=x=y", "-w", "w2"],
+            crate::testing::naming(vec![("session.setVariables", Ok(json!({"ok": true})))]),
+        );
         assert_eq!(out.unwrap(), "set a, b");
         assert_eq!(
             payloads(&calls, "session.setVariables"),
