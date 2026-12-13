@@ -3,37 +3,37 @@
 use crate::direct;
 
 /// The short overview, printed for `--help`, `help` and no command, and appended to an unknown-command error.
-pub const OVERVIEW: &str = "Usage: bifurc <group> <verb> [arguments] [options]
+pub const OVERVIEW: &str =
+    "bifurc: curl for agents. curl's own arguments, plus cookies per host:port and values kept between calls;
+--save names a call so a later session repeats it. More: bifurc help <word>, bifurc <group> <verb> --help.
 
-Runs requests, mocks, flows and the proxies of a Bifurc workspace; starts an engine when none runs.
+Set up a server once (saved calls use {{baseUrl}}; --env picks one; passwords stay masked)
+  bifurc env create dev && bifurc env set dev baseUrl=http://127.0.0.1:8080 email=a@b.co password=pw && bifurc env use dev
 
-  agent     init [--skill]                                 Teach an AI agent this CLI: a cheat sheet in AGENTS.md / CLAUDE.md
-  curl      <curl arguments> [--save <name>]               A curl command through the engine, one summary line
-  requests  list | show | send | create | update | delete  Saved requests of every type
-  capture   list | show | diff | watch | pin | mock | request | clear
-  mocks     list | show | create | update | enable | disable | scenario | status | hits | serve
-  flows     list | show | run | validate | loadtest         Saved chains of requests
-  runner    run <folder> [--bail]                          Run a folder's requests
-  contract  check | update-mock | snapshot                 Do the mocks still match the real API? Sends requests
-  env       list | show | use | set | unset                Environments and their variables
-  cookies   list | set | clear                             The cookie jar (yours in a --session)
-  session   show | reset · vars list | set | clear         Your own cookies, variables and env (--session <name>)
-  changes   [--since <seq|2m|1h>] [--mine]                 What others changed since you last asked
-  wait      <url|check> | --port <n> | --capture           Block until something is ready
-  status                                                   Engine, proxy, mocks, capture and cookies, two lines
-  Also: setup, workspaces, mappings, rules, folders, health, sync, history, export, import, vault, account, proxy,
-  settings, tls, services, engine, update, call, commands
+Call (prints 201 Created · 12ms · 40B json; --body prints the body, --select <jq> what jq picks)
+  bifurc curl -X POST {{baseUrl}}/api/login -H 'Content-Type: application/json'
+    -d '{\"email\":\"{{email}}\",\"password\":\"{{password}}\"}' --extract csrf=.csrfToken --save Login
+  bifurc curl -X POST {{baseUrl}}/api/items -H 'X-CSRF-Token: {{csrf}}' -d '{\"name\":\"{{name}}\"}' --var name=x --save Add
+  --extract keeps a value as {{name}} per env; --expect-status 201 exits 1 when wrong.
 
-Options
-  --json  --data-dir <path>  -w, --workspace <id>  --session <name> (or BIFURC_SESSION)  --no-start  -h, --help
+Repeat (a later session starts here)
+  bifurc status    (environments, logins, saved requests, mocks and the line that changes each)
+  bifurc requests send Add --env staging --var name=x --body · --each name=a,b,c · --pages page
+  After a 401/403: bifurc env auth dev --login Login
 
-  bifurc help <group>             The verbs and options of a group
-  bifurc help <group> --examples  Examples
-  bifurc help --all               Every group and verb
-Exit codes: 0 ok, 1 failed, 2 usage, 3 not found, 4 network, 5 no engine, 6 needs a person, 7 policy";
+Stub an API the app needs
+  bifurc mocks create '/api/items/:id' --method GET -d '{\"id\":\"{{path.id}}\"}' --name Item
+  bifurc mocks serve --port 4010 --detach    (127.0.0.1:4010/api/items/42 answers {\"id\":\"42\"})
+  bifurc mocks update Item -d '{\"id\":\"{{path.id}}\",\"n\":1}'   (changes only what is given)
+
+Groups (help <group>): requests env mocks session cookies vars capture flows runner contract changes wait
+  status agent setup workspaces mappings rules folders health services logs port mail webhooks faults record
+  replay sync history export import vault account proxy settings tls engine update
+Options: -w <workspace>  --session <name>  --json. Exit: 0 ok, 1 check failed, 2 usage, 3 not found, 4 network";
 
 /// The full usage text, printed for `help --all`.
 pub const USAGE: &str = "Usage: bifurc <group> <verb> [arguments] [options]
+Looking for one option? bifurc help <word> prints the lines of every help that hold it.
 
 Talks to the Bifurc engine that serves a data directory, over its socket (a named pipe on Windows).
 The engine is found through <data-dir>/runtime.json. A command that needs the engine starts one in the
@@ -116,7 +116,9 @@ Anything else
 
 Options
   --data-dir <path>    Default: the desktop app's data directory (or BIFURC_DATA_DIR)
-  -w, --workspace <id> Default: the active workspace
+  -w, --workspace <id|name>
+                       The workspace to act on, by id or name (or BIFURC_WORKSPACE). Default: the active one, which the
+                       desktop app shows. `bifurc status` says which workspace a command acts on, and why
   --session <name>     Work in a named session: its own cookie jar, runtime variables and environment (or
                        BIFURC_SESSION). Without one you share the desktop app's jar and selected environment
   --no-start           Fail instead of starting an engine when none is running
@@ -172,7 +174,9 @@ Output        --body --headers --select <path> --out <file> --max-body <bytes> -
               --bifurc-json     The machine-readable result (--json is curl's: data to send)
 Run           --var KEY=VALUE   A variable for this run (repeatable)    --env <name>   Another environment
               --no-jar          Send without the workspace's cookie jar   --fresh-session   An empty throwaway jar
-              --extract name=<path>   Keep a value of the response for later {{name}} (see: bifurc session --help)";
+              --extract name=<path>   Keep a value of the response for later {{name}} (see: bifurc session --help);
+                                      with --save, every send of the saved request keeps it, in the environment
+                                      it is sent with (a post-script line; cookie.x and jq filters: this send only)";
 
 const WAIT: &str = "Usage: bifurc wait <url|health check> [--status <code>] [--timeout 30s] [--interval 500ms]
        bifurc wait --port <n> [--host localhost] [--timeout 30s] [--interval 500ms]
@@ -217,16 +221,18 @@ const WORKSPACES: &str = "Usage: bifurc workspaces <verb>
 const ENV: &str = "Usage: bifurc env <verb>
 
 Global is always applied; the selected environment overrides it; a lone extra environment is selected
-without being asked for.
+without being asked for. Passwords and tokens are plain variables (env set dev password=…): every output
+masks secret-looking names, show --reveal prints them. A vault is optional, for secrets a person unlocks.
 
   list
-  show [--reveal]                        The merged variables; secret-looking names are masked
+  show [<id|name>] [--reveal]            One environment over Global (default: the selected one); secret-looking
+                                         names are masked
   use <id|name>
   set <id|name> <KEY=VALUE>...           Set variables of one environment (Global is named Global), adding
                                          the ones it does not have
   unset <id|name> <KEY>...               Remove variables of one environment
   auth <id|name> --login <request|flow> [--flow <name>] [--retry true|false] | --off
-                                         Run that login once on a 401, then send again (`↻ re-authenticated`)";
+                                         Run that login once on a 401 or 403, then send again (`↻ re-authenticated`)";
 
 const MAPPINGS: &str = "Usage: bifurc mappings <verb>
 
@@ -272,17 +278,22 @@ A mock created here is the whole response: nothing is asked of the real server.
   status                                 A line per call: name, method, pattern, active scenario, on/off, hits
   hits <mock> [--last 5]                 Captured requests this call's mocks answered: did the app hit the mock?
   serve [--port 4010] [--host 127.0.0.1] [--fallthrough <base-url>] [--detach] [--quiet]
-                                         The enabled mocks over plain HTTP on a local port, no proxy or
-                                         certificate (for Node tests, CI, backends). Scenarios apply. Blocks and
-                                         prints a line per request; stops with Ctrl+C or the end of the command;
-                                         --detach keeps it running under the engine. The host part of a mock's
-                                         pattern is ignored: /orders matches http://api.localhost/orders.
-                                         No match: 404 with the closest mocks, or --fallthrough forwards.
-                                         With --fallthrough a partial mock answers only its mocked parts
-                                         (status, headers, body, delay); the rest comes from upstream.
+                                         The enabled mocks over plain HTTP on a local port (no proxy or
+                                         certificate). --detach keeps it running under the engine, also after a
+                                         restart, until `serve --stop`; without it, it blocks and prints a line
+                                         per request. The host of a pattern is ignored (/orders matches
+                                         http://api.localhost/orders). No match: 404 naming the closest mocks,
+                                         or --fallthrough forwards upstream (a partial mock then answers only
+                                         its mocked parts)
   serve --stop [--port N] | --status      Stop the mock server(s) / list the running ones
 
 --method takes * for any method.
+
+Patterns: /api/items/:id (or {id}) matches any id, * one segment, ** the rest; a pattern without ?query
+matches any query. --regex is tried on the whole URL and on the path alone (^/api/x$ works); named groups
+(?<id>...) are parameters. The answer can quote the request: {{path.id}} {{query.page}} {{header.x-y}}
+{{body}} {{body.user.name}} {{method}} {{url}}, e.g.
+  bifurc mocks create /api/notifications/:id/read --method POST -d '{\"id\":\"{{path.id}}\",\"read\":true}'
 
 Scenarios: the mocks of one call (same method and URL pattern) are the answers of that call, one enabled.
 The one named plainly is `default`; a scenario is named \"<default name> · <scenario>\" (Get orders · empty).
@@ -305,10 +316,15 @@ A request is named by its id, its name, a unique start of its name (get -> Get o
   send <id|name> [--type <type>]         Send a saved request; the engine resolves it and runs its scripts
   send [--type <type>] --url <url> <the options of create>
                                          Send a request that is not saved
-  --extract name=<path>                  After the send, keep the value at <path> of the JSON body (or `status`)
-                                         as the session's variable {{name}}; repeatable; exit 1 if it is absent
+  --extract name=<path>                  After the send, keep the value at <path> of the JSON body, or `status`,
+                                         `header.<name>` or `cookie.<name>` (a CSRF token), as the session's
+                                         variable {{name}}; repeatable; exit 1 if it is absent
   --fresh-session                        Send (rest) with an empty throwaway cookie jar
   --var KEY=VALUE                        Send with this variable ({{KEY}}) over the environment's; repeatable
+  --each <rows>                          Send a saved request once per row, a line each: key=v1,v2,… or a JSON
+                                         array of variable objects or @file (--out page{{page}}.json per row)
+  --pages page[=.nextPage]               Send a saved list request page after page: {{page}} starts at its --var
+                                         (or 1) and takes the next page the answer names until there is none
   --env <id|name>                        Send with this environment instead of the selected one
   --data <text|@file>                    On a saved send: replaces its body (graphql: variables)
   --patch '<path>=<value>'               On a saved send: sets a field of its JSON body, e.g. '.qty=2'; repeatable
@@ -318,16 +334,27 @@ Output of send (rest, graphql, soap, grpc): one line such as \"201 Created · 14
 a failure adds a reason line (\"✗ …\") and exits 1, and an error status shows up to 384 bytes of the body
   --body                                 The body, up to --max-body <bytes> (default 2048; 0 = all); text only
   --headers                              The response headers; secrets are masked (--reveal shows them on a terminal)
-  --select <path>                        Only what a jq-style path picks from the JSON body, one value per line
+  --select <jq>                          What a jq filter picks from the JSON body, one value per line
+                                         (.items[0].id, or full jq: '[.items[] | select(.done)] | length')
   --out <file>                           Save the whole body to a file
   --raw                                  Exactly the body bytes, nothing else
   --quiet                                Nothing printed; the exit code says it
   --expect-status <code>                 Exit 1 unless the status is this
-  --expect '<path> <op> <value>'         Exit 1 unless it holds, e.g. 'status < 300' or '.items | length > 0'; repeatable
+  --expect '<path> <op> <value>'         Exit 1 unless it holds, e.g. 'status < 300' or '.items | length > 0'; repeatable;
+                                         or a jq filter that must give true: 'all(.items[]; .id > 0)'
   --json                                 {schemaVersion, status, statusText, durationMs, size, contentType, tests, body, …}
 
-Options of each type
+Body of a rest request
   rest        [-X, --method GET] [-d, --data <text|@file> | --body-file <f>]
+Other types (graphql, grpc, soap, websocket, sse, socketio, mcp) and their options: bifurc help request-types
+
+--type is only needed to tell apart two requests of different types with the same name. send runs the
+request's scripts and tests; they are written with patch, as is anything else create and update have no
+option for (bifurc requests show <request> --json prints every field).";
+
+const REQUEST_TYPES: &str = "Usage: bifurc requests create|update|send --type <type> <the options of the type>
+
+Options of each type
   graphql     (--query <text> | --query-file <f>) [--variables <json>] [--operation <name>]
   grpc        --method <pkg.Service/Method> [-d, --data <json|@file> | --body-file <f>]
               [--proto <protoFileId> | --reflection]
@@ -350,11 +377,7 @@ Options of each type
               and an environment variable of a program. send connects and prints the tools, prompts and
               resources the server declares, or takes one of [--tool <name> [--arg <name=value>]...],
               [--prompt <name> [--arg <name=value>]...] and [--resource <uri>] and prints the answer, waiting
-              [--wait <seconds, default 60>] for it; a value is read as the type the tool declares for it
-
---type is only needed to tell apart two requests of different types with the same name. send runs the
-request's scripts and tests; they are written with patch, as is anything else create and update have no
-option for (bifurc requests show <request> --json prints every field).";
+              [--wait <seconds, default 60>] for it; a value is read as the type the tool declares for it";
 
 const HEALTH: &str = "Usage: bifurc health <verb>
 
@@ -370,8 +393,8 @@ A health check is a URL, with {{variables}}, that answers or does not.
 const FLOWS: &str = "Usage: bifurc flows <verb>
 
 A flow is a saved graph of nodes: each node's output is the next one's input. A straight line of requests
-is written as steps (create --steps); any graph as JSON (create, update). validate names every problem and
-the ports of each node.
+is written as steps (create --steps); any graph as JSON (create, update). validate prints `ok` or one line
+per problem (exit 1); --json adds the ports of each node.
 
 Steps (YAML or JSON), compiled into the graph; `flows show` prints a line flow back as steps
   name: Checkout happy path
@@ -432,10 +455,11 @@ The JSON of a flow
   (what an earlier node did), {{flow.<input>}} (an input of the run) and {{variables}} of the environment.
 
   list
-  create --steps <file|-> [--name <text>] [--folder <path>]
+  create --steps <file|-> [--name <text>] [--folder <path>] [--update]
                                          Compile a step file into a new flow (`-` reads stdin); prints one line
                                          per step, then `saved flow \"Checkout\" · 4 steps`. A problem (exit 2
-                                         for a bad step, 3 for an unknown request) saves nothing.
+                                         for a bad step, 3 for an unknown request) saves nothing. A flow of that
+                                         name is refused; --update replaces its steps (safe to rerun).
   update <id|name> --steps <file> [--name <text>]
                                          Compile the file again into that flow, keeping its id and inputs
   show <id|name> [--steps]               Inputs with their defaults, a line flow as steps
@@ -600,14 +624,16 @@ The cookies the workspace's requests were given and send back. Values print mask
   list [--domain <d>] [--reveal]         One line per cookie; --reveal shows values on a terminal
   set <domain|url> <name>=<value>        Seed a cookie (host-only, path /), e.g. a feature flag
   clear [--domain <d>]                   Forget all cookies, or one domain's
-  configure --clear true|false           Forget cookies when the engine restarts";
+  configure --clear true|false           true: forget cookies when the engine restarts; false (the default):
+                                         keep them, and the sessions' jars and variables, through a restart";
 
 const SESSION: &str = "Usage: bifurc session [show | reset]
 
 A named session (--session <name> or BIFURC_SESSION) keeps its own cookie jar, runtime variables and, with
 `env use`, its own environment, so two agents (or an agent and you) never clash. Saved requests, mocks, flows
 and environments stay shared. Without a name you are the default session: the app's jar and selected
-environment. The jar and the variables live as long as the engine and are never written to disk.
+environment. The jar and the variables live as long as the engine, or across restarts after
+`bifurc cookies configure --clear false`.
 
   show                                   `session frontend · 2 variables · env dev · cookies 1 domain`
   reset                                  Empty the session's jar and variables and forget its environment
@@ -686,8 +712,8 @@ The root certificate HTTPS interception signs with. HTTPS itself is switched wit
 
 const SERVICES: &str = "Usage: bifurc services <verb>
 
-Dev servers the engine runs in the background (they outlive this command, end with the engine, and are
-stopped as a whole process tree). A definition is saved in the workspace (devservices/); the output of each
+Dev servers the engine runs in the background (they outlive this command, are stopped as a whole process
+tree with the engine, and the ones running start again when the engine restarts). A definition is saved in the workspace (devservices/); the output of each
 is kept in memory, last 5000 lines. Read it with: bifurc logs <service> [--errors] [--since 2m] [--grep x] [--last 50]
 (--errors: warn/error lines and stack traces, repeats as `line ×42`). Free a port with: bifurc port free <port> [--kill]
 
@@ -984,58 +1010,318 @@ pub fn canonical_group(group: &str) -> &str {
 
 /// The help of one command group, when it has its own: what is written here, then the verbs that are rows
 /// of `direct.rs`.
+/// Every group with its own help, by its canonical name.
+const GROUPS: &[(&str, &str)] = &[
+    ("workspaces", WORKSPACES),
+    ("env", ENV),
+    ("mappings", MAPPINGS),
+    ("rules", RULES),
+    ("mocks", MOCKS),
+    ("contract", CONTRACT),
+    ("requests", REQUESTS),
+    ("request-types", REQUEST_TYPES),
+    ("health", HEALTH),
+    ("flows", FLOWS),
+    ("vault", VAULT),
+    ("account", ACCOUNT),
+    ("services", SERVICES),
+    ("logs", LOGS),
+    ("port", PORT),
+    ("mail", MAIL),
+    ("types", TYPES),
+    ("openapi", OPENAPI),
+    ("webhooks", WEBHOOKS),
+    ("jwt", JWT),
+    ("policy", POLICY),
+    ("approvals", APPROVALS),
+    ("faults", FAULTS),
+    ("record", RECORD),
+    ("replay", REPLAY),
+    ("engine", ENGINE),
+    ("update", UPDATE),
+    ("folders", FOLDERS),
+    ("runner", RUNNER),
+    ("capture", CAPTURE),
+    ("cookies", COOKIES),
+    ("session", SESSION),
+    ("vars", VARS),
+    ("changes", CHANGES),
+    ("claim", CLAIM),
+    ("claims", CLAIM),
+    ("sync", SYNC),
+    ("history", HISTORY),
+    ("export", EXPORT),
+    ("import", IMPORT),
+    ("proxy", PROXY),
+    ("settings", SETTINGS),
+    ("tls", TLS),
+    ("agent", AGENT),
+    ("curl", CURL),
+    ("wait", WAIT),
+    ("setup", SETUP),
+];
+
 pub fn group_usage(group: &str) -> Option<String> {
+    group_usage_of(group, false)
+}
+
+/// [`group_usage`] with each of the table's verbs in full: its details and every argument.
+pub fn group_usage_long(group: &str) -> Option<String> {
+    group_usage_of(group, true)
+}
+
+/// `bifurc mocks --help`: the group in about a screen. Each verb on one line with its arguments (no
+/// description), the options of its verbs folded into one line, the group's examples; the rest is one
+/// command away (`bifurc mocks update --help` for a verb, `--long` for everything).
+pub fn group_usage_short(group: &str) -> Option<String> {
+    let text = group_usage(group)?;
+    let name = canonical_group(group);
+    let mut out: Vec<String> = Vec::new();
+    let mut rows: Vec<String> = Vec::new();
+    let mut options: Vec<String> = Vec::new();
+    let mut examples: Vec<String> = Vec::new();
+    // A row under a paragraph ("Body of a rest request", "Scenarios: …") belongs to that note, not the verbs.
+    let mut under_note = false;
+    for (i, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if i == 0 {
+            out.push(line.to_string());
+            continue;
+        }
+        if trimmed.is_empty() {
+            under_note = false;
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            under_note = true;
+            continue;
+        }
+        // The signature ends where its description column starts (three spaces or more).
+        let signature = trimmed.split("   ").next().unwrap_or(trimmed).trim_end();
+        let shorten = |text: &str, at: usize| -> String {
+            if text.chars().count() <= at {
+                text.to_string()
+            } else {
+                format!("{}…", text.chars().take(at - 1).collect::<String>().trim_end())
+            }
+        };
+        if indent != 2 {
+            // The arguments of a long signature go on under it ("[-d, --data <text> | --body-file <f>]").
+            if trimmed.starts_with('[')
+                && !under_note
+                && let Some(last) = rows.last_mut()
+            {
+                last.push(' ');
+                last.push_str(signature);
+            }
+            continue;
+        }
+        // A sentence at the rows' indent ("Every node has …", "op is one of …") is a note too.
+        let mut words = signature.split_whitespace();
+        let first = words.next().unwrap_or_default();
+        let prose = !first.starts_with('-')
+            && (first.starts_with(|c: char| c.is_ascii_uppercase())
+                || words.next().is_some_and(|word| word.chars().all(|c| c.is_ascii_alphabetic())));
+        if prose && !trimmed.starts_with("bifurc ") {
+            under_note = true;
+            continue;
+        }
+        if trimmed.starts_with("bifurc ") {
+            if examples.len() < 2 {
+                examples.push(format!("  {}", shorten(trimmed, 110)));
+            }
+        } else if trimmed.starts_with('-') {
+            let option = shorten(signature, 32);
+            if !options.contains(&option) {
+                options.push(option);
+            }
+        } else if !under_note {
+            rows.push(format!("  {signature}"));
+        }
+    }
+    // A group with no verbs (curl: its help is its options) is short already.
+    if rows.is_empty() {
+        return Some(text);
+    }
+    {
+        out.push(String::new());
+        for row in rows {
+            out.push(if row.chars().count() <= 150 {
+                row
+            } else {
+                format!("{}…", row.chars().take(149).collect::<String>().trim_end())
+            });
+        }
+    }
+    if !options.is_empty() {
+        out.push(String::new());
+        let mut line = String::from("options:");
+        for option in options {
+            if line.len() + option.len() > 104 {
+                out.push(line);
+                line = String::from("        ");
+            }
+            line.push(' ');
+            line.push_str(&option);
+            line.push_str(" ·");
+        }
+        out.push(line.trim_end_matches(" ·").to_string());
+    }
+    if !examples.is_empty() {
+        out.push(String::new());
+        out.push("e.g.".to_string());
+        out.extend(examples);
+    }
+    out.push(String::new());
+    out.push(format!("One verb in full: bifurc {name} <verb> --help"));
+    Some(out.join("\n"))
+}
+
+/// `bifurc mocks update --help`, `bifurc help mocks update`: the rows of that one verb, in full, instead of the
+/// whole group. `None` when the group has no such verb.
+pub fn verb_usage(group: &str, verb: &str) -> Option<String> {
+    let long = group_usage_long(group)?;
+    let verb = verb.to_lowercase();
+    let mut rows: Vec<&str> = Vec::new();
+    let mut taking = false;
+    let mut paragraph = false;
+    let mut previous_was_text = false;
+    for line in long.lines() {
+        let indent = line.len() - line.trim_start().len();
+        if line.trim().is_empty() {
+            taking = false;
+            previous_was_text = false;
+            if !rows.is_empty() && !paragraph {
+                rows.push("");
+            }
+            paragraph = false;
+            continue;
+        }
+        let names_verb =
+            || line.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.eq_ignore_ascii_case(&verb));
+        if indent == 2 {
+            let first = line.split_whitespace().next().unwrap_or_default();
+            // `--var` and its like under a verb's rows are that verb's options.
+            taking = first.split('|').any(|word| word.eq_ignore_ascii_case(&verb))
+                || (taking && first.starts_with('-'))
+                || (paragraph && first.starts_with('-'));
+        } else if indent == 0 {
+            // A note that names the verb ("Output of send …") is about it, with the options under it.
+            paragraph = !rows.is_empty() && (names_verb() || (paragraph && previous_was_text));
+            taking = paragraph;
+        }
+        previous_was_text = indent == 0;
+        if taking {
+            rows.push(line);
+        }
+    }
+    while rows.last().is_some_and(|row| row.is_empty()) {
+        rows.pop();
+    }
+    rows.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    if rows.is_empty() {
+        return None;
+    }
     let group = canonical_group(group);
-    let own = match group {
-        "workspaces" => WORKSPACES,
-        "env" => ENV,
-        "mappings" => MAPPINGS,
-        "rules" => RULES,
-        "mocks" => MOCKS,
-        "contract" => CONTRACT,
-        "requests" => REQUESTS,
-        "health" => HEALTH,
-        "flows" => FLOWS,
-        "vault" => VAULT,
-        "account" => ACCOUNT,
-        "services" => SERVICES,
-        "logs" => LOGS,
-        "port" => PORT,
-        "mail" => MAIL,
-        "types" => TYPES,
-        "openapi" => OPENAPI,
-        "webhooks" => WEBHOOKS,
-        "jwt" => JWT,
-        "policy" => POLICY,
-        "approvals" => APPROVALS,
-        "faults" => FAULTS,
-        "record" => RECORD,
-        "replay" => REPLAY,
-        "engine" => ENGINE,
-        "update" => UPDATE,
-        "folders" => FOLDERS,
-        "runner" => RUNNER,
-        "capture" => CAPTURE,
-        "cookies" => COOKIES,
-        "session" => SESSION,
-        "vars" => VARS,
-        "changes" => CHANGES,
-        "claim" | "claims" => CLAIM,
-        "sync" => SYNC,
-        "history" => HISTORY,
-        "export" => EXPORT,
-        "import" => IMPORT,
-        "proxy" => PROXY,
-        "settings" => SETTINGS,
-        "tls" => TLS,
-        "agent" => AGENT,
-        "curl" => CURL,
-        "wait" => WAIT,
-        "setup" => SETUP,
-        _ => return None,
-    };
-    let rows = direct::usage(group);
+    Some(format!("Usage: bifurc {group} {verb} …\n\n{}", rows.join("\n")))
+}
+
+fn group_usage_of(group: &str, long: bool) -> Option<String> {
+    let group = canonical_group(group);
+    let own = GROUPS.iter().find(|(name, _)| *name == group)?.1;
+    let rows = if long { direct::usage_long(group) } else { direct::usage(group) };
     Some(if rows.is_empty() { own.to_string() } else { format!("{own}\n\n{rows}") })
+}
+
+/// `bifurc help <words>` for words that are not a group: the lines of every help that hold all the words
+/// (case aside), each after its group, at most 24. `None` when nothing matches.
+pub fn search(words: &[&str]) -> Option<String> {
+    let mut words: Vec<String> = words.iter().map(|w| w.to_lowercase()).filter(|w| !w.is_empty()).collect();
+    // `help env password`: the lines of that group's help only.
+    let only = match words.as_slice() {
+        [group, _, ..] if GROUPS.iter().any(|(name, _)| *name == canonical_group(group)) => {
+            Some(canonical_group(&words.remove(0)).to_string())
+        }
+        _ => None,
+    };
+    if words.is_empty() {
+        return None;
+    }
+    let mut texts: Vec<(&str, String)> = vec![("overview", OVERVIEW.to_string())];
+    if only.is_some() {
+        texts.clear();
+    }
+    for (group, _) in GROUPS {
+        if *group == "claims" || only.as_deref().is_some_and(|only| only != *group) {
+            continue;
+        }
+        if let Some(text) = group_usage_long(group) {
+            texts.push((group, text));
+        }
+        if let Some(lines) = examples(group) {
+            texts.push((group, lines.join("\n")));
+        }
+    }
+    if only.is_none() {
+        texts.push(("all", USAGE.to_string()));
+    }
+    // The groups agents use most first, so their lines are the ones shown when there are many.
+    const FIRST: [&str; 8] = ["overview", "curl", "requests", "env", "mocks", "session", "vars", "cookies"];
+    texts.sort_by_key(|(group, _)| FIRST.iter().position(|first| first == group).unwrap_or(FIRST.len()));
+    // A word matches whole (`each` is not `reach`); a line that has it as an option or a verb comes first.
+    let whole = |line: &str, word: &str| {
+        line.match_indices(word).any(|(at, _)| {
+            let before = line[..at].chars().next_back();
+            let after = line[at + word.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    };
+    let mut found: Vec<(u8, String)> = Vec::new();
+    for (group, text) in &texts {
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            let lower = line.to_lowercase();
+            if !words.iter().all(|word| whole(&lower, word)) {
+                continue;
+            }
+            let first = &words[0];
+            let score = if lower.contains(&format!("--{first}")) || lower.trim_start().starts_with(first.as_str()) {
+                0
+            } else if lower.starts_with("  ") {
+                1
+            } else {
+                2
+            };
+            let mut hit = format!("{group:<9} {}", line.trim());
+            let next = lines.get(i + 1).copied().unwrap_or_default();
+            // A signature's description is on the next, deeper indented line; a sentence goes on on the next line.
+            let continues = if line.starts_with("        ") {
+                false
+            } else if line.starts_with("  ") {
+                next.starts_with("        ")
+            } else {
+                !next.is_empty() && !next.starts_with(' ')
+            };
+            if continues {
+                hit.push_str(&format!(" {}", next.trim()));
+            }
+            if !found.iter().any(|(_, seen)| *seen == hit) {
+                found.push((score, hit));
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by_key(|(score, _)| *score);
+    const SHOWN: usize = 12;
+    let more = found.len().saturating_sub(SHOWN);
+    let mut found: Vec<String> = found.into_iter().take(SHOWN).map(|(_, hit)| hit).collect();
+    if more > 0 {
+        found.push(format!("… {more} more lines; add a word to narrow it"));
+    }
+    Some(found.join("\n"))
 }
 
 /// Copy-paste examples of the groups agents use most, one command per line.
@@ -1302,6 +1588,41 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("{group}"));
             assert!(line.split([' ', '|', '[', ']']).any(|word| word == name), "{group} {name} is not in the overview");
             assert!(group_usage(group).unwrap().contains(&format!("\n  {name}")), "{group} {name} is not in its help");
+        }
+    }
+
+    #[test]
+    fn a_group_help_is_short_and_keeps_each_verb_its_options_and_where_the_rest_is() {
+        let mocks = group_usage_short("mocks").unwrap();
+        assert!(mocks.len() < 1300, "{}", mocks.len());
+        assert!(
+            mocks.contains("\n  update <id|name> [--url <pattern>]") && mocks.contains("[-d, --data <text>"),
+            "{mocks}"
+        );
+        assert!(mocks.contains("{{path.id}}") && mocks.ends_with("bifurc mocks <verb> --help"), "{mocks}");
+        assert!(!mocks.contains("Scenarios:") && !mocks.contains("error500"), "{mocks}");
+        let requests = group_usage_short("requests").unwrap();
+        for wanted in [
+            "\n  send <id|name>",
+            "\n  reflect <address>",
+            "--var KEY=VALUE",
+            "--pages page",
+            "--body",
+            "--select <jq>",
+        ] {
+            assert!(requests.contains(wanted), "{wanted}: {requests}");
+        }
+        assert!(!requests.contains("\n  rest "), "{requests}");
+        let flows = group_usage_short("flows").unwrap();
+        assert!(flows.contains("\n  run <id|name>") && !flows.contains("Every node"), "{flows}");
+        // curl has no verbs: its help is its options, whole.
+        assert_eq!(group_usage_short("curl"), group_usage("curl"));
+        // Every verb a group's help lists is still on a line of the short one.
+        for verb in direct::verbs() {
+            let (group, name) = (verb.words[0], verb.words[1]);
+            if let Some(short) = group_usage_short(group) {
+                assert!(short.contains(&format!("\n  {name}")), "{group} {name}: {short}");
+            }
         }
     }
 

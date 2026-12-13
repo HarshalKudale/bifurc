@@ -98,7 +98,7 @@
   "delete.confirm": "削除",
   "cookies.restart_group": "再起動時",
   "cookies.clear_on_restart": "エンジンの再起動時に Cookie を消去",
-  "cookies.clear_on_restart_description": "リクエストは、ブラウザーと同様に、サーバーが設定した Cookie を保持し、同じサイトに送り返します。ログインの後に続くリクエストはログイン状態になり、ログアウトで終了します。オフにすると、Cookie はこのコンピューターにも保存され、再起動後も保持されます。",
+  "cookies.clear_on_restart_description": "リクエストは、ブラウザーと同様に、サーバーが設定した Cookie を保持し、同じサイトに送り返します。ログインの後に続くリクエストはログイン状態になり、ログアウトで終了します。オフ（既定）にすると、Cookie はこのコンピューターにも保存され、再起動後も保持されます。",
   "cookies.keywords": "cookie,session,login,restart,クッキー,セッション,ログイン,再起動",
   "cookies.none": "このワークスペースに保存されている Cookie はありません。",
   "cookies.one": "1 件の Cookie が保存されています。",

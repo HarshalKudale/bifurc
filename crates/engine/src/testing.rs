@@ -27,6 +27,7 @@ pub fn scratch_data_root() -> ScratchRoot {
     set_data_root(dir.path()).expect("the data root is created");
     // Jars are cached in memory by workspace id, and every scratch store reuses `ws1`.
     crate::cookies::forget_all();
+    crate::env::session::forget_all();
     crate::mail::forget_all();
     crate::vault::forget_all();
     let mut settings = load_settings();

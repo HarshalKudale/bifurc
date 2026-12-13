@@ -254,6 +254,16 @@ impl WorkspaceHost {
         if start_listeners {
             crate::mail::ensure(&settings);
         }
+        for note in crate::mocks::restore() {
+            notice(&note);
+        }
+        // Dev servers start in the background: one may wait for a port the engine before this one still holds.
+        let restoring = registry.clone();
+        tokio::spawn(async move {
+            for note in crate::services::dev::restore(restoring).await {
+                notice(&note);
+            }
+        });
 
         let served: Arc<RwLock<Vec<ServedWorkspace>>> = Arc::new(RwLock::new(Vec::new()));
         let edge_port = opts.edge_port.unwrap_or_else(|| settings.port());
@@ -483,6 +493,7 @@ impl WorkspaceHost {
 
     /// Close the endpoint and the listeners, and flush what is pending to disk.
     async fn stop(&self) {
+        crate::services::dev::stop_all().await;
         remove_runtime_info(&self.opts.data_dir);
         match &self.rpc {
             Rpc::Socket(server) => server.close().await,

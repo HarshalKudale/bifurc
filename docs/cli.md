@@ -27,7 +27,7 @@ Runs requests, mocks, flows and the proxies of a Bifurc workspace; starts an eng
   settings, tls, services, engine, update, call, commands
 
 Options
-  --json  --data-dir <path>  -w, --workspace <id>  --session <name> (or BIFURC_SESSION)  --no-start  -h, --help
+  --json  --data-dir <path>  -w, --workspace <name>  --session <name> (or BIFURC_SESSION)  --no-start  -h, --help
 
   bifurc help <group>             The verbs and options of a group
   bifurc help <group> --examples  Examples

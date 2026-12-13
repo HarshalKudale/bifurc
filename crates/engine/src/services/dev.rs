@@ -1,13 +1,18 @@
 //! `devservice.*`: dev servers the engine runs for the CLI. A definition is a file in the workspace
 //! (`devservices/<name>.json`: `{name, cmd, port?, cwd?, vault?, env?}`); a started service is a process tree the
 //! engine supervises, with the last lines of its output in memory. Processes end with the engine (Windows: the
-//! job object; unix: the process group, when the runtime drops its tasks) and are never written to disk.
+//! job object; unix: the process group, when the runtime drops its tasks). Which services run is written down
+//! (`dev-services.json` beside `app.json`, names only, never secrets), so the next engine starts them again
+//! after a restart; a service that is stopped, removed or exits on its own is no longer written down.
 
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
     process::Stdio,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -85,6 +90,107 @@ static RUNS: LazyLock<Mutex<HashMap<(String, String), Shared>>> = LazyLock::new(
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Set once the engine is stopping: a process that ends after this ends with the engine, and stays written down.
+static ENGINE_STOPPING: AtomicBool = AtomicBool::new(false);
+/// Held while the list of running services is read and written.
+static KEEPING: Mutex<()> = Mutex::new(());
+
+/// Where the running services are written down, so the engine starts them again after a restart.
+fn kept_file() -> PathBuf {
+    crate::workspace::paths::data_dir().join("dev-services.json")
+}
+
+/// The services written down as running: `(workspace, name)`.
+fn kept() -> Vec<(String, String)> {
+    read_json(&kept_file())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|s| (str_of(s, "workspaceId").to_string(), str_of(s, "name").to_string()))
+        .filter(|(w, n)| !w.is_empty() && !n.is_empty())
+        .collect()
+}
+
+/// Write down (or cross out) one service as running.
+fn keep(workspace: &str, name: &str, running: bool) {
+    let _guard = lock(&KEEPING);
+    let mut list = kept();
+    let before = list.len();
+    list.retain(|(w, n)| !(w == workspace && n == name));
+    if running {
+        list.push((workspace.to_string(), name.to_string()));
+    } else if list.len() == before {
+        return;
+    }
+    let file = kept_file();
+    let _ = if list.is_empty() {
+        std::fs::remove_file(file)
+    } else {
+        let rows: Vec<Value> = list.iter().map(|(w, n)| json!({ "workspaceId": w, "name": n })).collect();
+        std::fs::write(file, Value::from(rows).to_string())
+    };
+}
+
+/// Called when the engine starts to stop: the services still running stay written down for the next engine.
+fn engine_stopping() {
+    ENGINE_STOPPING.store(true, Ordering::SeqCst);
+}
+
+/// End every service the engine runs, as the engine stops, and wait for them (a few seconds at most): a process
+/// left behind would hold its port, and with nobody reading its output it soon stops answering. They stay written
+/// down, so the next engine starts them again.
+pub async fn stop_all() {
+    engine_stopping();
+    let runs: Vec<Shared> = lock(&RUNS).values().cloned().collect();
+    for run in &runs {
+        let sender = {
+            let mut run = lock(run);
+            run.stopping = true;
+            run.stop.take()
+        };
+        if let Some(sender) = sender {
+            let _ = sender.send(());
+        }
+    }
+    for _ in 0..200 {
+        if runs.iter().all(|run| !lock(run).running) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// Start again the services that ran when the engine last stopped. One that cannot start (its definition or
+/// workspace gone, its port held, its vault sealed) is crossed out; what happened to each is returned as a line
+/// for the log. A port still held by the engine that is going away is waited for a few seconds.
+pub async fn restore(registry: Arc<CommandRegistry>) -> Vec<String> {
+    let mut notes = Vec::new();
+    for (workspace, name) in kept() {
+        let params = json!({ "workspaceId": workspace, "name": name });
+        let mut outcome = start(&params, &registry).await;
+        for _ in 0..20 {
+            match &outcome {
+                Err(err) if err.message.starts_with("Port ") => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    outcome = start(&params, &registry).await;
+                }
+                _ => break,
+            }
+        }
+        match outcome {
+            Ok(service) => {
+                announce(&workspace, &name, service);
+                notes.push(format!("dev server \"{name}\" restarted"));
+            }
+            Err(err) => {
+                keep(&workspace, &name, false);
+                notes.push(format!("dev server \"{name}\" not restarted: {}", err.message));
+            }
+        }
+    }
+    notes
 }
 
 fn dir_of(params: &Value) -> Result<PathBuf> {
@@ -433,6 +539,7 @@ async fn start(params: &Value, registry: &Arc<CommandRegistry>) -> Result<Value>
     .flatten()
     .collect();
     lock(&RUNS).insert((str_of(params, "workspaceId").to_string(), str_of(params, "name").to_string()), run.clone());
+    keep(str_of(params, "workspaceId"), str_of(params, "name"), true);
     if let Some(path) = def["logFile"].as_str().filter(|p| !p.is_empty()) {
         tail(path.to_string(), run.clone());
     }
@@ -457,6 +564,9 @@ async fn start(params: &Value, registry: &Arc<CommandRegistry>) -> Result<Value>
             run.code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
             (run.ended, run.running) = (now_ms(), false);
         }
+        if !ENGINE_STOPPING.load(Ordering::SeqCst) {
+            keep(&workspace, &name, false);
+        }
         announce(&workspace, &name, describe(&exited, Some(watched)).await);
     });
     Ok(describe(&def, Some(run)).await)
@@ -464,6 +574,7 @@ async fn start(params: &Value, registry: &Arc<CommandRegistry>) -> Result<Value>
 
 async fn stop(params: &Value) -> Result<Value> {
     let def = definition(params)?;
+    keep(str_of(params, "workspaceId"), str_of(params, "name"), false);
     let run = run_of(params);
     if let Some(run) = &run {
         let sender = {
@@ -710,6 +821,35 @@ mod tests {
         call(&registry, "vault.seal", json!({"workspaceId": ws, "id": id})).await.unwrap();
         assert!(call(&registry, "devservice.up", named.clone()).await.is_err());
         call(&registry, "devservice.remove", named).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_running_service_is_written_down_and_started_again_by_the_next_engine() {
+        let _root = scratch_data_root();
+        let mut registry = CommandRegistry::new();
+        register(&mut registry);
+        let registry = Arc::new(registry);
+        let cmd = if cfg!(windows) { "ping -n 30 127.0.0.1 >nul" } else { "sleep 30" };
+        let define = json!({"workspaceId": "ws1", "name": "keeper", "cmd": cmd});
+        call(&registry, "devservice.define", define).await.unwrap();
+        let named = json!({"workspaceId": "ws1", "name": "keeper"});
+        let written = || kept().contains(&("ws1".to_string(), "keeper".to_string()));
+        call(&registry, "devservice.up", named.clone()).await.unwrap();
+        assert!(written(), "a started service is written down");
+        call(&registry, "devservice.down", named.clone()).await.unwrap();
+        assert!(!written(), "a stopped one is crossed out");
+        // As the engine that went away left it: one service that can start again, one whose definition is gone.
+        keep("ws1", "keeper", true);
+        keep("ws1", "gone", true);
+        let notes = restore(registry.clone()).await;
+        assert!(notes.contains(&"dev server \"keeper\" restarted".to_string()), "{notes:?}");
+        assert!(notes.iter().any(|n| n.starts_with("dev server \"gone\" not restarted")), "{notes:?}");
+        let listed = call(&registry, "devservice.list", json!({"workspaceId": "ws1"})).await.unwrap();
+        assert_eq!(listed["services"][0]["name"], "keeper");
+        assert_eq!(listed["services"][0]["state"], "running");
+        assert_eq!(kept(), vec![("ws1".to_string(), "keeper".to_string())]);
+        call(&registry, "devservice.remove", named).await.unwrap();
+        assert!(!kept_file().exists(), "nothing left to start again");
     }
 
     /// This test's events of `event`: the bus is global, so keep only those for `name` in `ws1`.

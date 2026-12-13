@@ -10,8 +10,11 @@ use serde_json::{Map, Value, json};
 
 use super::request_body::resolve_request_body;
 use crate::{
-    env::{apply_variable_changes, authored_variables_text, load_merged_environment, resolve_headers, resolve_vars},
-    protocol::Result,
+    env::{
+        apply_variable_changes, authored_variables_text, load_merged_environment, resolve_headers, resolve_vars,
+        unset_names,
+    },
+    protocol::{EngineError, Result},
     scripting::execute_ipc_script,
     utils::{
         json::{array_of, merged, opt_str, str_of},
@@ -139,9 +142,26 @@ where
         crate::cookies::apply(ws_id, str_of(&resolved, "url"), &pre["cookies"]);
     }
 
+    // A `{{name}}` still in the URL is a variable nobody set: the server would get the braces and answer something
+    // unrelated (or close the connection), so the send stops and says which value is missing.
+    let unset = unset_names(str_of(&resolved, "url"));
+    if !unset.is_empty() {
+        let given: Vec<String> = unset.iter().map(|name| format!("--var {name}=…")).collect();
+        return Err(EngineError::bad_request(format!(
+            "{} not set, so the URL still reads {}: give {} or set it in the environment",
+            unset.iter().map(|name| format!("{{{{{name}}}}}")).collect::<Vec<_>>().join(", "),
+            str_of(&resolved, "url"),
+            given.join(" "),
+        )));
+    }
+    let mut warnings: Vec<String> = Vec::new();
+    for (name, value) in resolved.get("headers").and_then(Value::as_object).into_iter().flatten() {
+        for unset in unset_names(value.as_str().unwrap_or("")) {
+            warnings.push(format!("header {name} sends {{{{{unset}}}}} as written: {unset} is not set"));
+        }
+    }
     let send_start = Instant::now();
     let mut wire = resolved.clone();
-    let mut warnings: Vec<String> = Vec::new();
     resolve_value_allowed(ws_id, &mut wire, &allowed, &mut warnings);
     let response = send(wire).await?;
     let duration_ms = send_start.elapsed().as_millis() as u64;
@@ -253,6 +273,32 @@ mod tests {
         let out = environment_after_script(Some(base), &json!({ "x": "2" })).unwrap();
         assert_eq!(out["variables"], json!([{ "id": "x", "key": "x", "value": "2" }]));
         assert_eq!(out["id"], "merged");
+    }
+
+    #[tokio::test]
+    async fn a_url_with_a_variable_nobody_set_is_not_sent_and_a_header_with_one_warns() {
+        let root = crate::testing::scratch_data_root();
+        let scripts = PipelineScripts { pre: None, post: None, test: None };
+        let request = json!({ "method": "GET", "url": "http://h/tasks?page={{page}}", "headers": {}, "body": "" });
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(false));
+        let seen = sent.clone();
+        let error = run_request_pipeline(root.ws_id, &request, &scripts, move |_| async move {
+            *seen.lock() = true;
+            Ok(json!({ "status": 200, "headers": {}, "body": "" }))
+        })
+        .await
+        .unwrap_err();
+        assert!(!*sent.lock());
+        assert!(error.message.contains("{{page}} not set"), "{}", error.message);
+        assert!(error.message.contains("--var page=…"), "{}", error.message);
+
+        let request = json!({ "method": "GET", "url": "http://h/{{$uuid}}", "headers": { "X-CSRF-Token": "{{csrf}}" }, "body": "" });
+        let out = run_request_pipeline(root.ws_id, &request, &scripts, |_| async move {
+            Ok(json!({ "status": 200, "headers": {}, "body": "" }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(out["warnings"], json!(["header X-CSRF-Token sends {{csrf}} as written: csrf is not set"]));
     }
 
     #[test]

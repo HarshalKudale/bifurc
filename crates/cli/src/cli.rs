@@ -25,7 +25,7 @@ use crate::{
     setup,
     supervisor::{RESTART_TIMEOUT, START_TIMEOUT, STOP_TIMEOUT, restart_engine, start_engine, stop_engine},
     types, update,
-    usage::{OVERVIEW, USAGE, canonical_group, examples, group_usage},
+    usage::{OVERVIEW, USAGE, canonical_group, examples, group_usage, group_usage_long, group_usage_short},
     vault, wait, webhooks,
 };
 
@@ -108,7 +108,7 @@ fn context<'a>(args: &'a ParsedArgs, data_dir: &'a Path) -> Context<'a> {
             connect_or_start(data_dir, session.as_deref())
         }
     });
-    Context::new(args, connector)
+    Context::new(args, connector).with_env_workspace(std::env::var("BIFURC_WORKSPACE").ok())
 }
 
 /// Run the command in `args` and return the text to print. A command that reports as it goes writes those
@@ -186,7 +186,10 @@ fn dispatch(args: &ParsedArgs, data_dir: &Path, stdout: &mut dyn Write) -> Resul
         )),
         // A group that has only verbs of the tables above.
         _ if group_usage(group).is_some() => Err(unknown_verb(group, verb)),
-        _ => Err(CliError::usage(format!("unknown command \"{group}\"\n\n{OVERVIEW}"))),
+        _ => Err(CliError::usage(match crate::guess::group_hint(group) {
+            Some(near) => format!("unknown command \"{group}\"; did you mean \"bifurc {near}\"? (see: bifurc --help)"),
+            None => format!("unknown command \"{group}\"\n\n{OVERVIEW}"),
+        })),
     }
 }
 
@@ -261,18 +264,61 @@ pub fn run_with_env(
         });
         return report(result, stdout, stderr);
     }
-    let args = match parse_args(argv) {
+    // `bifurc help env --long` (or `env --help --long`): the group's help with every verb in full.
+    let asks_help =
+        matches!(argv.first().map(String::as_str), Some("help")) || argv.iter().any(|a| a == "--help" || a == "-h");
+    let long = asks_help && argv.iter().any(|a| a == "--long");
+    let kept: Vec<String>;
+    let argv = if long {
+        kept = argv.iter().filter(|a| *a != "--long").cloned().collect();
+        kept.as_slice()
+    } else {
+        argv
+    };
+    let mut args = match parse_args(argv) {
         Ok(args) => args,
         Err(message) => {
             let _ = writeln!(stderr, "{}", CliError::usage(message).line());
             return 2;
         }
     };
+    // A command guessed from other CLIs runs as what it stands for, and says which command that is.
+    if !args.has("help")
+        && let Some((rewritten, command)) = crate::guess::rewrite(argv, &args.positionals)
+        && let Ok(parsed) = parse_args(&rewritten)
+    {
+        let _ = writeln!(stderr, "(ran: {command})");
+        args = parsed;
+    }
     let group = args.positional(0);
     if group.is_none() || args.has("help") || group == Some("help") {
         // `bifurc help mocks` and `bifurc mocks --help` are the help of that group.
         let topic = if group == Some("help") { args.positional(1) } else { group };
-        let _ = writeln!(stdout, "{}", topic.and_then(group_usage).unwrap_or_else(|| OVERVIEW.to_string()));
+        let more = group == Some("help") && args.positionals.len() > 2;
+        // `bifurc mocks update --help`, `bifurc help mocks update`: only that verb's rows.
+        let verb = if group == Some("help") { args.positional(2) } else { args.positional(1) };
+        let one_verb = match (topic, verb) {
+            (Some(topic), Some(verb)) if !long => crate::usage::verb_usage(topic, verb),
+            _ => None,
+        };
+        let usage = match topic {
+            _ if one_verb.is_some() => one_verb,
+            _ if more => None,
+            Some(topic) if long => group_usage_long(topic),
+            Some(topic) => group_usage_short(topic),
+            None => None,
+        };
+        // `bifurc help csrf`, `bifurc help env password`: the lines of every help that hold the words.
+        let searched = || {
+            let words: Vec<&str> = args.positionals.iter().skip(1).map(String::as_str).collect();
+            if group != Some("help") || words.is_empty() {
+                return None;
+            }
+            Some(crate::usage::search(&words).unwrap_or_else(|| {
+                format!("no help line names \"{}\" (bifurc help --all lists every group)", words.join(" "))
+            }))
+        };
+        let _ = writeln!(stdout, "{}", usage.or_else(searched).unwrap_or_else(|| OVERVIEW.to_string()));
         return 0;
     }
     let data_dir = data_dir_of(&args, env_data_dir);
@@ -441,13 +487,44 @@ mod tests {
     }
 
     #[test]
+    fn help_long_prints_every_verb_in_full_and_help_of_words_finds_their_lines() {
+        assert_eq!(
+            go(&["help", "env", "--long"]).stdout,
+            format!("{}\n", crate::usage::group_usage_long("env").unwrap())
+        );
+        assert_eq!(
+            go(&["env", "--help", "--long"]).stdout,
+            format!("{}\n", crate::usage::group_usage_long("env").unwrap())
+        );
+        let found = go(&["help", "csrf"]).stdout;
+        assert!(found.lines().count() >= 2 && found.lines().all(|l| l.len() < 400), "{found}");
+        assert!(found.contains("requests"), "{found}");
+        let found = go(&["help", "env", "password"]).stdout;
+        assert!(found.lines().all(|l| l.starts_with("env ")), "{found}");
+        assert!(go(&["help", "zzqqx"]).stdout.starts_with("no help line names \"zzqqx\""));
+    }
+
+    #[test]
     fn a_group_has_its_own_help_under_any_of_its_names() {
-        for argv in [vec!["mocks", "--help"], vec!["help", "mocks"], vec!["mock", "create", "-h"]] {
+        for argv in [vec!["mocks", "--help"], vec!["help", "mocks"], vec!["mock", "-h"]] {
             let outcome = go(&argv);
             assert_eq!(outcome.code, 0, "{argv:?}");
-            assert_eq!(outcome.stdout, format!("{}\n", group_usage("mocks").unwrap()));
+            assert_eq!(outcome.stdout, format!("{}\n", group_usage_short("mocks").unwrap()));
         }
-        assert_eq!(go(&["help", "nonsense"]).stdout, format!("{OVERVIEW}\n"));
+        // A verb after the group: only that verb's rows, in full.
+        for argv in
+            [vec!["mock", "update", "-h"], vec!["help", "mocks", "update"], vec!["mocks", "update", "x", "--help"]]
+        {
+            let out = go(&argv).stdout;
+            assert!(out.starts_with("Usage: bifurc mocks update …\n\n  update <id|name>"), "{argv:?}: {out}");
+            assert!(out.contains("Only what is given changes"), "{out}");
+            assert!(!out.contains("serve"), "{out}");
+        }
+        let serve = go(&["mocks", "serve", "--help"]).stdout;
+        assert!(serve.contains("--detach") && serve.contains("serve --stop") && !serve.contains("update"), "{serve}");
+        // Words that are not a verb of the group still search the help.
+        assert!(!go(&["help", "mocks", "detach"]).stdout.starts_with("Usage:"));
+        assert_eq!(go(&["nonsense", "--help"]).stdout, format!("{OVERVIEW}\n"));
         assert_eq!(go(&["help", "--all"]).stdout, format!("{USAGE}\n"));
     }
 

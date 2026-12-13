@@ -31,7 +31,7 @@ fn items(got: &Value, key: &str) -> Vec<Value> {
 fn list(ctx: &mut Context) -> Result<String> {
     ctx.accept(&["all"], 0)?;
     let mut payload = json!({ "all": ctx.args.has("all") });
-    if let Some(workspace) = ctx.args.flag("workspace") {
+    if let Some((workspace, _)) = ctx.named_workspace()? {
         payload["workspaceId"] = json!(workspace);
     }
     let got = ctx.request("approvals.list", payload)?;
@@ -187,7 +187,10 @@ mod tests {
         done["decidedBy"] = json!("cli");
         done["reason"] = json!("not now");
         let got = json!({"pending": [], "decided": [done]});
-        let (out, calls) = go(&["approvals", "list", "--all", "-w", "w2"], vec![("approvals.list", Ok(got))]);
+        let (out, calls) = go(
+            &["approvals", "list", "--all", "-w", "w2"],
+            vec![("config.get", Ok(crate::testing::config())), ("approvals.list", Ok(got))],
+        );
         assert_eq!(
             out.unwrap(),
             "no approvals pending\n\ndecided\n\

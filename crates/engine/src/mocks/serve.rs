@@ -21,8 +21,10 @@ use tokio::{
 };
 
 use super::{
-    add_cors, cors_preflight, is_fully_mocked, is_streaming_mock, merge_mock_with_upstream, resolve_mock_only_response,
-    serve_mock, serve_resolved_response, write_response,
+    MockRequest, add_cors, cors_preflight, fill_response, is_fully_mocked, is_streaming_mock, merge_mock_with_upstream,
+    mock_params,
+    pattern::{plain_params, regex_params},
+    resolve_mock_only_response, serve_mock, serve_resolved_response, write_response,
 };
 use crate::{
     env::resolve_vars_in,
@@ -50,6 +52,7 @@ const DEFAULT_PORT: u16 = 4010;
 
 struct Running {
     port: u16,
+    host: String,
     workspace_id: String,
     fallthrough: Option<String>,
     /// The session that started it; the server ends with it. `None`: it runs until stopped.
@@ -99,16 +102,25 @@ fn match_local<'a>(
             origins.push(origin.to_string());
         }
     }
-    mocks.iter().zip(&patterns).find_map(|(mock, pattern)| {
-        let hit = mock.enabled
-            && (mock.method == "*" || mock.method.eq_ignore_ascii_case(method))
-            && if mock.use_regex {
+    let candidates = || {
+        mocks
+            .iter()
+            .zip(&patterns)
+            .filter(|(mock, _)| mock.enabled && (mock.method == "*" || mock.method.eq_ignore_ascii_case(method)))
+    };
+    candidates()
+        .find(|(mock, pattern)| {
+            if mock.use_regex {
                 origins.iter().any(|origin| crate::utils::regex::is_match(pattern, &format!("{origin}{target}")))
+                    || regex_params(pattern, target).is_some()
             } else {
                 path_of(pattern) == target
-            };
-        hit.then_some(mock)
-    })
+            }
+        })
+        .or_else(|| {
+            candidates().find(|(mock, pattern)| !mock.use_regex && plain_params(pattern, target, true).is_some())
+        })
+        .map(|(mock, _)| mock)
 }
 
 fn edit_distance(a: &str, b: &str) -> usize {
@@ -247,6 +259,15 @@ async fn handle(served: Arc<Served>, bound: SocketAddr, mut socket: TcpStream) {
         let _ = serve_resolved_response(&mut socket, &resolved).await;
     } else if let Some(mock) = mock {
         let mut resolved = resolve_mock_only_response(mock, env);
+        let url = format!("http://{host}{target}");
+        let asked = MockRequest {
+            method: &head.method,
+            url: &url,
+            headers: &request,
+            body: &body,
+            params: mock_params(mock, &target, env, true),
+        };
+        fill_response(&mut resolved, &asked);
         add_cors(&mut resolved.headers, &request);
         emit_log(&finished_entry(
             &base,
@@ -287,7 +308,53 @@ async fn handle(served: Arc<Served>, bound: SocketAddr, mut socket: TcpStream) {
     }
 }
 
+/// Where the detached servers are written down, so the engine starts them again after a restart.
+fn kept_file() -> std::path::PathBuf {
+    crate::workspace::paths::data_dir().join("mock-servers.json")
+}
+
+/// Write the detached servers that run now to [`kept_file`].
+fn keep(running: &[Running]) {
+    let kept: Vec<Value> = running
+        .iter()
+        .filter(|s| s.owner.is_none())
+        .map(|s| json!({ "workspaceId": s.workspace_id, "host": s.host, "port": s.port, "fallthrough": s.fallthrough }))
+        .collect();
+    let file = kept_file();
+    let _ =
+        if kept.is_empty() { std::fs::remove_file(file) } else { std::fs::write(file, Value::from(kept).to_string()) };
+}
+
+/// Start again the detached servers that ran when the engine last stopped. One that cannot start (its port taken,
+/// its workspace gone) is dropped; what happened to each is returned as a line for the log.
+pub fn restore() -> Vec<String> {
+    let kept: Value =
+        std::fs::read_to_string(kept_file()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let settings = crate::workspace::settings::load_settings();
+    let mut notes = Vec::new();
+    for server in kept.as_array().into_iter().flatten() {
+        let (ws_id, port) = (str_of(server, "workspaceId"), server["port"].as_u64().unwrap_or(0));
+        if settings.workspace(ws_id).is_none() {
+            notes.push(format!("mock server on port {port} not restarted: its workspace is gone"));
+            continue;
+        }
+        match start(server, None) {
+            Ok(_) => notes.push(format!("mock server on port {port} restarted")),
+            Err(err) => notes.push(format!("mock server on port {port} not restarted: {}", err.message)),
+        }
+    }
+    keep(&RUNNING.lock());
+    notes
+}
+
 fn serve(params: &Value, ctx: &CommandContext) -> Result<Value> {
+    let owner = (!bool_of(params, "detach", false)).then(|| ctx.session.as_ref().map(|s| s.session_id.clone()));
+    let out = start(params, owner.flatten())?;
+    keep(&RUNNING.lock());
+    Ok(out)
+}
+
+fn start(params: &Value, owner: Option<String>) -> Result<Value> {
     let workspace_id = str_of(params, "workspaceId").to_string();
     let host = opt_str(params, "host").unwrap_or("127.0.0.1");
     let addr: IpAddr = host
@@ -321,9 +388,9 @@ fn serve(params: &Value, ctx: &CommandContext) -> Result<Value> {
             }
         }
     });
-    let owner = (!bool_of(params, "detach", false)).then(|| ctx.session.as_ref().map(|s| s.session_id.clone()));
     let mocks = snapshot(&workspace_id).0.mocks.iter().filter(|m| m.enabled).count();
-    RUNNING.lock().push(Running { port: bound.port(), workspace_id, fallthrough, owner: owner.flatten(), hits, task });
+    let server = Running { port: bound.port(), host: host.to_string(), workspace_id, fallthrough, owner, hits, task };
+    RUNNING.lock().push(server);
     Ok(json!({ "port": bound.port(), "url": format!("http://{host}:{}", bound.port()), "mocks": mocks }))
 }
 
@@ -341,6 +408,7 @@ fn stop(params: &Value) -> Result<Value> {
     }
     let ports: Vec<u16> = gone.iter().map(|s| s.port).collect();
     gone.iter().for_each(|s| s.task.abort());
+    keep(&running);
     Ok(json!({ "stopped": ports }))
 }
 
@@ -480,8 +548,8 @@ mod tests {
         // A regex mock is tried against the origins the plain patterns name.
         assert!(get(port, "/items/7").await.starts_with("HTTP/1.1 201 "));
         assert!(get(port, "/items/x").await.starts_with("HTTP/1.1 404 "));
-        // The query is part of what a plain pattern matches.
-        assert!(get(port, "/orders?x=1").await.starts_with("HTTP/1.1 404 "));
+        // A plain pattern without a query answers whatever query the request has; one with a query needs it.
+        assert!(get(port, "/orders?x=1").await.starts_with("HTTP/1.1 201 "));
 
         let entry = logs.of(port, "/orders").await;
         assert_eq!(entry["origin"], "server");
@@ -492,6 +560,36 @@ mod tests {
         sync_enabled_set("ws1", "mocks", "m1", false).unwrap();
         sync_enabled_set("ws1", "mocks", "m2", true).unwrap();
         assert!(get(port, "/orders").await.ends_with("[]"));
+        call(&registry, "mocks.serveStop", json!({ "port": port })).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn path_parameters_match_any_id_and_the_answer_quotes_it() {
+        let _root = scratch_data_root();
+        put(
+            "read",
+            "Mark read",
+            "/api/notifications/:id/read",
+            json!({
+                "method": "POST",
+                "responseStatus": 200,
+                "responseBody": "{\"id\":\"{{path.id}}\",\"read\":true}",
+                "responseHeaders": { "content-type": "application/json" },
+            }),
+        );
+        put("anchored", "Anchored", "^/api/unread$", json!({ "useRegex": true, "responseBody": "{\"unread\":4}" }));
+        let registry = registry();
+        let port = start(&registry, json!({})).await;
+        for id in ["n1", "zz9"] {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let request = format!("POST /api/notifications/{id}/read HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n");
+            tokio::io::AsyncWriteExt::write_all(&mut stream, request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut answer).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+            assert!(answer.ends_with(&format!("{{\"id\":\"{id}\",\"read\":true}}")), "{answer}");
+        }
+        assert!(get(port, "/api/unread").await.ends_with("{\"unread\":4}"));
         call(&registry, "mocks.serveStop", json!({ "port": port })).await.unwrap();
     }
 
@@ -604,5 +702,34 @@ mod tests {
         call(&registry, "mocks.serveStop", json!({ "port": detached })).await.unwrap();
         let none = call(&registry, "mocks.serveStop", json!({ "port": detached })).await;
         assert_eq!(none.unwrap_err().code, crate::protocol::ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn a_detached_server_starts_again_after_a_restart() {
+        let _root = scratch_data_root();
+        put("m1", "Get orders", "/orders", json!({}));
+        let registry = registry();
+        let port = start(&registry, json!({})).await;
+        let kept = std::fs::read_to_string(kept_file()).unwrap();
+        assert!(kept.contains(&format!("\"port\":{port}")), "{kept}");
+
+        // The engine stops: its servers go without being stopped, and the file stays.
+        RUNNING.lock().retain(|s| {
+            if s.port == port {
+                s.task.abort();
+            }
+            s.port != port
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+
+        let notes = restore();
+        assert!(notes.contains(&format!("mock server on port {port} restarted")), "{notes:?}");
+        assert!(get(port, "/orders").await.contains("body of m1"));
+
+        // Stopped, it is no longer kept.
+        call(&registry, "mocks.serveStop", json!({ "port": port })).await.unwrap();
+        let kept = std::fs::read_to_string(kept_file()).unwrap_or_default();
+        assert!(!kept.contains(&format!("\"port\":{port}")), "{kept}");
     }
 }

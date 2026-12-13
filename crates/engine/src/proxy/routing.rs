@@ -10,8 +10,8 @@ use super::{
 use crate::{
     kernel::traffic::{Headers, RequestLogEntry, emit_log},
     mocks::{
-        add_cors, cors_preflight, is_fully_mocked, is_streaming_mock, match_mock, merge_mock_with_upstream,
-        resolve_mock_only_response, serve_mock, serve_resolved_response,
+        MockRequest, add_cors, cors_preflight, fill_response, is_fully_mocked, is_streaming_mock, match_mock,
+        merge_mock_with_upstream, mock_params, resolve_mock_only_response, serve_mock, serve_resolved_response,
     },
     utils::{
         id::now_ms,
@@ -131,6 +131,14 @@ pub async fn handle_proxy_routing<W: AsyncWrite + Unpin>(out: &mut W, ex: &Excha
         let mock_target = Some(format!("mock:{}", mock.id));
         if is_fully_mocked(mock) {
             let mut resolved = resolve_mock_only_response(mock, env);
+            let asked = MockRequest {
+                method: ex.method,
+                url: ex.url,
+                headers: ex.headers,
+                body: ex.body,
+                params: mock_params(mock, ex.url, env, false),
+            };
+            fill_response(&mut resolved, &asked);
             add_cors(&mut resolved.headers, ex.headers);
             emit_log(&finished_entry(
                 ex.base,

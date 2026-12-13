@@ -505,7 +505,7 @@ pub fn verbs() -> Vec<Verb> {
             "Say whether the cookies are forgotten when the engine restarts.",
         )
         .args(vec![
-            option("clear", "clearOnRestart", Take::Bool, "true: forgotten on a restart; false: kept.").required(),
+            option("clear", "clearOnRestart", Take::Bool, "true: forgotten on a restart; false (the default): kept.").required(),
         ]),
         // -- Git: sync, history -------------------------------------------------------------------------------
         verb(
@@ -787,6 +787,15 @@ pub fn find(group: &str, verb: &str) -> Option<Verb> {
 
 /// The table's verbs of `group` as `--help` shows them; empty when it has none.
 pub fn usage(group: &str) -> String {
+    usage_of(group, false)
+}
+
+/// [`usage`] with every verb's details and each of its arguments (`bifurc help <group> --long`).
+pub fn usage_long(group: &str) -> String {
+    usage_of(group, true)
+}
+
+fn usage_of(group: &str, long: bool) -> String {
     let mut lines = Vec::new();
     for verb in verbs().iter().filter(|verb| verb.words[0] == group) {
         let mut line = format!("  {}", verb.words[1]);
@@ -799,6 +808,16 @@ pub fn usage(group: &str) -> String {
         }
         if verb.confirm {
             line.push_str(" --yes");
+        }
+        if !long {
+            // One line a verb, as the hand-written verbs above it: the signature, then what it does.
+            if line.chars().count() < 40 {
+                lines.push(format!("{line:<41}{}", verb.about));
+            } else {
+                lines.push(line);
+                lines.push(format!("{:41}{}", "", verb.about));
+            }
+            continue;
         }
         lines.push(line);
         lines.push(format!("{:6}{} {}", "", verb.about, verb.notes()).trim_end().to_string());
@@ -932,11 +951,6 @@ pub fn run(ctx: &mut Context, verb: &Verb) -> Result<String> {
     let listed = verb.args.iter().any(|arg| arg.take == Take::List);
     let operands = if listed { 1000 } else { verb.args.iter().filter(|arg| arg.operand).count() };
     ctx.accept(&flags, operands)?;
-    if verb.scope == Scope::Active && args.flag("workspace").is_some() {
-        return Err(CliError::msg(format!(
-            "\"{command}\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace"
-        )));
-    }
 
     // What needs nothing of the engine is read first, so a bad argument changes nothing.
     let mut payload: Value = if verb.fixed.is_empty() {
@@ -971,6 +985,14 @@ pub fn run(ctx: &mut Context, verb: &Verb) -> Result<String> {
         return Err(CliError::usage(format!("\"{command}\" cannot be undone: add --yes to do it")));
     }
 
+    // Only now is the engine asked: whether another workspace than the active one is named.
+    if verb.scope == Scope::Active {
+        ctx.active_only(|| {
+            format!(
+                "\"{command}\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace"
+            )
+        })?;
+    }
     let workspace = match verb.scope {
         Scope::Engine => None,
         Scope::Workspace | Scope::Active => Some(workspace_id(ctx)?),
@@ -1044,6 +1066,42 @@ pub fn run(ctx: &mut Context, verb: &Verb) -> Result<String> {
             ("delete", Some(item)) => format!("Deleted {item}{pending}"),
             _ => format!("ok{pending}"),
         });
+    }
+    // What a create or a copy made is one line: its name and id (--json has the whole item).
+    if verb.effect == Effect::Adds
+        && !ctx.json
+        && let Some(made) =
+            response.get("entity").or(Some(&response)).filter(|made| made.get("id").is_some_and(Value::is_string))
+    {
+        let id = js_template(made.get("id"));
+        let mut name = made.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+        if name.is_empty() && verb.words[1] == "create" {
+            name = args.positional(2).unwrap_or_default().to_string();
+        }
+        let what = match verb.words[1] {
+            "duplicate" => "Copied to",
+            _ => "Created",
+        };
+        let thing = group.trim_end_matches('s');
+        return Ok(if name.is_empty() {
+            format!("{what} {thing} {id}")
+        } else {
+            format!("{what} {thing} {name} ({id})")
+        });
+    }
+    // A check is one line when it passes and a line per problem when not (exit 1); --json has the whole graph.
+    if command == "flows validate" && !ctx.json {
+        let problems = response.get("problems").and_then(Value::as_array).cloned().unwrap_or_default();
+        if problems.is_empty() && response.get("ok") != Some(&json!(false)) {
+            let nodes = response.get("nodes").and_then(Value::as_object).map_or(0, |n| n.len());
+            return Ok(format!("ok · {nodes} nodes, no problems"));
+        }
+        let lines: Vec<String> = problems.iter().map(|p| format!("✗ {}", js_template(p.get("message")))).collect();
+        return Err(CliError::Failed(if lines.is_empty() {
+            "✗ the flow has problems".into()
+        } else {
+            lines.join("\n")
+        }));
     }
     Ok(ctx.print(&response, || json(&response)))
 }
@@ -1129,26 +1187,30 @@ mod tests {
     fn arguments_go_where_the_row_says() {
         let argv = ["folders", "create", "Auth", "--tree", "request", "--parent", "f1"];
         let (out, calls) = go(&argv, vec![("config.get", Ok(config())), ("folder.add", Ok(json!({"id": "f2"})))]);
-        assert_eq!(serde_json::from_str::<Value>(&out.unwrap()).unwrap(), json!({"id": "f2"}));
+        assert_eq!(out.unwrap(), "Created folder Auth (f2)");
         assert_eq!(
             payloads(&calls, "folder.add"),
             [json!({"parentId": "f1", "name": "Auth", "kind": "request", "workspaceId": "w1"})]
         );
 
         let argv = ["env", "create", "Staging", "--workspace", "w2"];
-        let (_, calls) = go(&argv, vec![("entity.create", Ok(json!({"id": "e9"})))]);
+        let made = json!({"id": "e9", "entity": {"id": "e9", "name": "Staging", "variables": []}});
+        let (out, calls) = go(&argv, vec![("config.get", Ok(config())), ("entity.create", Ok(made))]);
+        assert_eq!(out.unwrap(), "Created env Staging (e9)");
         assert_eq!(
-            calls,
-            [(
-                "entity.create".to_string(),
-                json!({"kind": "environments", "entity": {"variables": [], "name": "Staging"}, "workspaceId": "w2"})
-            )]
+            payloads(&calls, "entity.create"),
+            [json!({"kind": "environments", "entity": {"variables": [], "name": "Staging"}, "workspaceId": "w2"})]
         );
 
         let argv = ["capture", "remove", "#a1", "bbbb2", "--workspace", "w1"];
         let entries = json!({"entries": [{"id": "xxxxa1"}, {"id": "bbbb2"}]});
-        let (_, calls) = go(&argv, vec![("capture.list", Ok(entries)), ("capture.remove", Ok(json!({"ok": true})))]);
-        assert_eq!(calls[1].1, json!({"ids": ["xxxxa1", "bbbb2"], "workspaceId": "w1"}));
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("capture.list", Ok(entries)),
+            ("capture.remove", Ok(json!({"ok": true}))),
+        ];
+        let (_, calls) = go(&argv, answers);
+        assert_eq!(payloads(&calls, "capture.remove"), [json!({"ids": ["xxxxa1", "bbbb2"], "workspaceId": "w1"})]);
 
         let argv = ["settings", "update", "--port", "8081", "--https", "true"];
         let (_, calls) = go(&argv, vec![("settings.update", Ok(json!({"ok": true})))]);
@@ -1170,10 +1232,6 @@ mod tests {
             (vec!["cookies", "configure", "--clear", "yes"], "clear must be true or false, not \"yes\""),
             (vec!["capture", "remove"], "missing <entry>: The ids of the entries. (see: bifurc capture --help)"),
             (vec!["sync", "discard", "mocks/a.json"], "\"sync discard\" cannot be undone: add --yes to do it"),
-            (
-                vec!["mocks", "delete", "m1", "--workspace", "w2"],
-                "\"mocks delete\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace",
-            ),
         ] {
             let (out, calls) = go(&argv, vec![]);
             assert_eq!(out.unwrap_err().line(), format!("bifurc: {expected}"), "{argv:?}");
@@ -1181,6 +1239,22 @@ mod tests {
         }
         let (out, _) = go(&["flows", "create", "--data", "{oops"], vec![]);
         assert!(out.unwrap_err().line().starts_with("bifurc: --data is not valid JSON"));
+    }
+
+    #[test]
+    fn a_verb_of_the_active_workspace_refuses_another_but_takes_the_active_one_by_name() {
+        let refusal = "\"mocks delete\" acts on the active workspace: run bifurc workspaces use <workspace>, and leave out --workspace";
+        let (out, calls) = go(&["mocks", "delete", "m1", "--workspace", "w2"], vec![("config.get", Ok(config()))]);
+        assert_eq!(out.unwrap_err().line(), format!("bifurc: {refusal}"));
+        assert!(calls.iter().all(|(command, _)| command == "config.get"), "{calls:?}");
+        // Naming the active workspace, here by its name, is no reason to refuse.
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("entity.list", Ok(json!({"entities": [{"id": "m1", "name": "Login"}]}))),
+            ("entity.delete", Ok(json!({"ok": true}))),
+        ];
+        let (_, calls) = go(&["mocks", "delete", "m1", "-w", "default"], answers);
+        assert_eq!(payloads(&calls, "entity.delete").len(), 1, "{calls:?}");
     }
 
     #[test]
@@ -1252,8 +1326,13 @@ mod tests {
             "--workspace",
             "w1",
         ];
-        let answers = vec![("blob.put", Ok(json!({"blobId": "b1"}))), ("import.commit", Ok(json!({"ok": true})))];
-        let (_, calls) = go(&argv, answers);
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("blob.put", Ok(json!({"blobId": "b1"}))),
+            ("import.commit", Ok(json!({"ok": true}))),
+        ];
+        let (_, mut calls) = go(&argv, answers);
+        calls.retain(|(command, _)| command != "config.get");
         assert_eq!(calls[0].1["data"], "e30=");
         assert_eq!(calls[0].1["filename"], "collection.json");
         assert_eq!(calls[1].1, json!({"kind": "requests", "format": "postman", "workspaceId": "w1", "blobId": "b1"}));
@@ -1284,8 +1363,17 @@ mod tests {
             ("entity.list", Ok(json!({"entities": [{"id": "f1", "name": "F"}]}))),
             ("flow.validate", Ok(problems.clone())),
         ];
-        let (out, calls) = go(&["flows", "validate", "F"], answers);
+        let (out, calls) = go(&["flows", "validate", "F"], answers.clone());
+        assert_eq!(out.unwrap_err(), CliError::Failed("✗ no start node".into()));
+        let (out, _) = go(&["flows", "validate", "F", "--json"], answers);
         assert_eq!(serde_json::from_str::<Value>(&out.unwrap()).unwrap(), problems);
+        let fine = json!({"ok": true, "problems": [], "nodes": {"start": {}, "s1": {}}});
+        let answers = vec![
+            ("config.get", Ok(config())),
+            ("entity.list", Ok(json!({"entities": [{"id": "f1", "name": "F"}]}))),
+            ("flow.validate", Ok(fine)),
+        ];
+        assert_eq!(go(&["flows", "validate", "F"], answers).0.unwrap(), "ok · 2 nodes, no problems");
         assert_eq!(payloads(&calls, "flow.validate"), [json!({"workspaceId": "w1", "id": "f1"})]);
     }
 
@@ -1301,7 +1389,7 @@ mod tests {
 
     #[test]
     fn the_help_of_a_group_is_written_from_its_rows() {
-        let help = usage("cookies");
+        let help = usage_long("cookies");
         assert!(
             help.starts_with(
                 "  list\n      List the cookies the workspace's requests hold.\n  clear [--domain <text>]\n"
@@ -1309,8 +1397,15 @@ mod tests {
             "{help}"
         );
         assert!(help.contains("  configure --clear true|false\n"), "{help}");
-        assert!(usage("sync").contains("  discard <path> --yes\n      Throw away a file's changes since the last sync. Cannot be undone: it runs only with --yes."));
+        assert!(usage_long("sync").contains("  discard <path> --yes\n      Throw away a file's changes since the last sync. Cannot be undone: it runs only with --yes."));
         assert!(usage("tls").contains("  export [--out <file>]"));
         assert_eq!(usage("nonsense"), "");
+        // The short form: a line a verb, the signature then what it does.
+        let short = usage("cookies");
+        assert!(
+            short.starts_with(&format!("{:<41}List the cookies the workspace's requests hold.\n", "  list")),
+            "{short}"
+        );
+        assert!(!short.contains("Its id or name."), "{short}");
     }
 }

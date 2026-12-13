@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
+use super::pattern::{Params, plain_params, regex_params};
 use crate::{
     env::resolve_vars_in,
     kernel::traffic::Headers,
@@ -31,22 +32,32 @@ pub struct UpstreamResponse {
 }
 
 /// The first enabled mock that answers `method url`. A `*` method matches any method; the URL pattern is
-/// resolved against `env`, then compared exactly, or tested as a JavaScript regular expression.
+/// resolved against `env`, then compared exactly, or tested as a JavaScript regular expression (against the
+/// whole URL, then its path and query). When no mock matches exactly, plain patterns with path parameters
+/// (`/users/:id`) or without a query (which then ignore the request's) are tried, in order.
 pub fn match_mock<'a>(mocks: &'a [Mock], method: &str, url: &str, env: Option<&Environment>) -> Option<&'a Mock> {
-    for mock in mocks {
-        if !mock.enabled {
-            continue;
-        }
-        if mock.method != "*" && !mock.method.eq_ignore_ascii_case(method) {
-            continue;
-        }
-        let pattern = resolve_vars_in(&mock.url_pattern, env);
-        let hit = if mock.use_regex { crate::utils::regex::is_match(&pattern, url) } else { url == pattern };
-        if hit {
-            return Some(mock);
-        }
-    }
-    None
+    let candidates = || {
+        mocks
+            .iter()
+            .filter(move |mock| mock.enabled && (mock.method == "*" || mock.method.eq_ignore_ascii_case(method)))
+    };
+    candidates()
+        .find(|mock| {
+            let pattern = resolve_vars_in(&mock.url_pattern, env);
+            if mock.use_regex { regex_params(&pattern, url).is_some() } else { url == pattern }
+        })
+        .or_else(|| {
+            candidates()
+                .filter(|mock| !mock.use_regex)
+                .find(|mock| plain_params(&resolve_vars_in(&mock.url_pattern, env), url, false).is_some())
+        })
+}
+
+/// What `mock`'s pattern captures from `url` (`any_origin`: its host is not compared), for its answer to quote.
+pub fn mock_params(mock: &Mock, url: &str, env: Option<&Environment>, any_origin: bool) -> Params {
+    let pattern = resolve_vars_in(&mock.url_pattern, env);
+    let found = if mock.use_regex { regex_params(&pattern, url) } else { plain_params(&pattern, url, any_origin) };
+    found.unwrap_or_default()
 }
 
 /// Lets a page on another origin read a mock's answer: the request's `Origin` is allowed, with credentials,

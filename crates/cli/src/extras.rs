@@ -59,11 +59,9 @@ fn folders_list(ctx: &mut Context) -> Result<String> {
     let Some((_, key)) = TREES.iter().find(|(tree, _)| *tree == wanted) else {
         return Err(CliError::usage(format!("--tree must be one of request, mock, flow, rule, not \"{wanted}\"")));
     };
-    if ctx.args.flag("workspace").is_some() {
-        return Err(CliError::msg(
-            "\"folders list\" reads the active workspace: run bifurc workspaces use <workspace>",
-        ));
-    }
+    ctx.active_only(|| {
+        "\"folders list\" reads the active workspace: run bifurc workspaces use <workspace>".to_string()
+    })?;
     let config = ctx.request("config.get", json!({}))?;
     let rows = config.get(*key).and_then(Value::as_array).cloned().unwrap_or_default();
     Ok(ctx.print(&Value::Array(rows.clone()), || table(&rows, &["id", "name", "parentId", "deleted"])))
@@ -129,9 +127,15 @@ fn utc_minute(seconds: i64) -> String {
 /// `env show`: the merged variables, those with a secret-looking name masked (`--reveal` shows them on a
 /// terminal). `{{vault.x}}` references are not secrets and print as written.
 fn env_show(ctx: &mut Context) -> Result<String> {
-    ctx.accept(&["reveal"], 0)?;
+    ctx.accept(&["reveal", "env"], 1)?;
     let workspace = workspace_id(ctx)?;
-    let mut merged = ctx.request("env.getMerged", json!({ "workspaceId": workspace }))?;
+    // `env show staging` (or `--env staging`): that environment over Global; else the selected one.
+    let mut payload = json!({ "workspaceId": workspace });
+    if let Some(wanted) = ctx.args.positional(2).or(ctx.args.flag("env")).map(str::to_string) {
+        let all = list_entities(ctx, &workspace, "environments")?;
+        payload["environmentId"] = json!(id_of(find_one(&all, &wanted, &["name"], "environment", "env")?));
+    }
+    let mut merged = ctx.request("env.getMerged", payload)?;
     if !revealed(ctx.args) {
         for variable in merged.get_mut("variables").and_then(Value::as_array_mut).into_iter().flatten() {
             let value = js_template(variable.get("value"));
@@ -164,7 +168,7 @@ fn env_show(ctx: &mut Context) -> Result<String> {
     }))
 }
 
-/// `auth: login "Login as admin" (request) · retry on 401`.
+/// `auth: login "Login as admin" (request) · retry on 401 or 403`.
 fn auth_line(ctx: &mut Context, workspace: &str, auth: &Value) -> Result<String> {
     let login = &auth["login"];
     let kind = if login["kind"] == "flow" { "flow" } else { "request" };
@@ -172,12 +176,12 @@ fn auth_line(ctx: &mut Context, workspace: &str, auth: &Value) -> Result<String>
     let id = js_template(login.get("id"));
     let name =
         all.iter().find(|row| js_template(row.get("id")) == id).map_or(id.clone(), |row| js_template(row.get("name")));
-    let retry = if auth["retryOn401"] == true { "retry on 401" } else { "no retry on 401" };
+    let retry = if auth["retryOn401"] == true { "retry on 401 or 403" } else { "no retry" };
     Ok(format!("auth: login \"{name}\" ({kind}) · {retry}"))
 }
 
 /// `env auth <env> --login <request|flow> [--flow <name>] [--retry true|false]` marks the request or flow an
-/// environment logs in with, which is run once when a send answers 401 and `retry` is on; `--off` removes it.
+/// environment logs in with, which is run once when a send answers 401 or 403 and `retry` is on (`auth.retryOn` in the env JSON lists other statuses); `--off` removes it.
 fn env_auth(ctx: &mut Context) -> Result<String> {
     ctx.accept(&["login", "flow", "retry", "off", "force"], 1)?;
     let args = ctx.args;
@@ -230,7 +234,7 @@ fn env_auth(ctx: &mut Context) -> Result<String> {
         format!(
             "login \"{}\" ({kind}) · {}",
             js_template(hit.get("name")),
-            if retry { "retry on 401" } else { "no retry on 401" }
+            if retry { "retry on 401 or 403" } else { "no retry" }
         )
     };
     if env.get("workspaceId").is_none_or(Value::is_null) {
@@ -466,11 +470,11 @@ mod tests {
             a
         };
         let (out, calls) = go(&["env", "auth", "dev", "--login", "login", "--retry", "false"], answers());
-        assert_eq!(out.unwrap(), "Environment Dev: login \"Login\" (request) · no retry on 401");
+        assert_eq!(out.unwrap(), "Environment Dev: login \"Login\" (request) · no retry");
         let update = &payloads(&calls, "entity.update")[0];
         assert_eq!(update["entity"]["auth"], json!({"login": {"kind": "request", "id": "r1"}, "retryOn401": false}));
         let (out, calls) = go(&["env", "auth", "dev", "--login", "Sign in"], answers());
-        assert!(out.unwrap().ends_with("login \"Sign in\" (flow) · retry on 401"));
+        assert!(out.unwrap().ends_with("login \"Sign in\" (flow) · retry on 401 or 403"));
         assert_eq!(payloads(&calls, "entity.update")[0]["entity"]["auth"]["login"]["kind"], "flow");
         let (out, _) = go(&["env", "auth", "dev", "--login", "Same"], answers());
         assert_eq!(out.unwrap_err().code(), 2);
@@ -697,6 +701,22 @@ mod tests {
         assert_eq!(masked["domains"][0]["cookies"][0]["value"], "••••(32)");
         // Not a terminal here, so --reveal is ignored.
         assert!(!go(&["--reveal"]).contains("0123456789"));
+    }
+
+    #[test]
+    fn env_show_takes_an_environment_by_name_or_with_env() {
+        let envs = Ok(json!({"entities": [{"id": "e1", "name": "dev"}, {"id": "e2", "name": "staging"}]}));
+        let merged = json!({"id": "merged", "variables": [{"key": "baseUrl", "value": "http://s"}]});
+        for argv in [&["env", "show", "staging"][..], &["env", "show", "--env", "staging"][..]] {
+            let answers = vec![
+                ("config.get", Ok(config())),
+                ("entity.list", envs.clone()),
+                ("env.getMerged", Ok(merged.clone())),
+            ];
+            let (out, calls) = go(argv, answers);
+            assert_eq!(out.unwrap(), "baseUrl  http://s");
+            assert_eq!(payloads(&calls, "env.getMerged")[0]["environmentId"], "e2");
+        }
     }
 
     #[test]

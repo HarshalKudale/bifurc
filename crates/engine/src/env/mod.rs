@@ -282,6 +282,26 @@ fn substitute<'a>(text: &str, env: Option<(&str, impl Fn(&str) -> Option<&'a str
     resolve_randomizers(&out)
 }
 
+/// The `{{name}}` references left in `text` after it was resolved: variables no environment, session or `--var`
+/// set. A vault reference (`{{vault.secret}}`) and a generator (`{{$uuid}}`, `{{random.word}}`) are not names.
+pub fn unset_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else { break };
+        let name = after[..end].trim();
+        if !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !names.iter().any(|n| n == name)
+        {
+            names.push(name.to_string());
+        }
+        rest = &after[end + 2..];
+    }
+    names
+}
+
 /// [`resolve_vars`] over every value of a header map.
 pub fn resolve_headers(headers: &Value, env: Option<&Value>) -> Value {
     let mut out = serde_json::Map::new();
@@ -301,8 +321,22 @@ pub fn register(registry: &mut CommandRegistry) {
         }
         Ok(json!({ "text": resolve_vars(str_of(&params, "text"), env.as_ref()) }))
     });
-    registry.register_sync("env.getMerged", |params, _| {
+    registry.register_sync("env.getMerged", |params, _| -> Result<Value> {
         let ws_id = str_of(&params, "workspaceId");
+        // `environmentId`: that environment over Global, whichever is selected (`env show staging`).
+        if let Some(id) = params.get("environmentId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+            let environments = read_all_entities(ws_id, "environments");
+            let find = |id: &str| environments.iter().find(|e| str_of(e, "id") == id);
+            let Some(env) = find(id) else {
+                return Err(crate::protocol::EngineError::not_found(format!("No environment \"{id}\".")));
+            };
+            let mut merged = merge_env_vars(find(GLOBAL_ENV_ID), Some(env)).unwrap_or(Value::Null);
+            merged["workspaceId"] = json!(ws_id);
+            if let Some(auth) = env.get("auth").filter(|auth| auth.is_object()) {
+                merged["auth"] = auth.clone();
+            }
+            return Ok(merged);
+        }
         let mut merged = load_merged_environment(ws_id).unwrap_or(Value::Null);
         // The selected environment's login, for `env show`; resolving never reads it.
         if let Some(auth) = selected_environment(ws_id).and_then(|env| env.get("auth").cloned()) {
@@ -346,6 +380,15 @@ mod tests {
     fn env(id: &str, vars: &[(&str, &str)]) -> Value {
         let variables: Vec<Value> = vars.iter().map(|(k, v)| json!({ "id": k, "key": k, "value": v })).collect();
         json!({ "id": id, "name": id, "variables": variables })
+    }
+
+    #[test]
+    fn unset_names_are_the_plain_names_left_in_braces() {
+        assert_eq!(
+            unset_names("http://h/{{a}}/{{ b }}?x={{a}}&v={{vault.k}}&r={{$uuid}}&q={{random.word}}"),
+            ["a", "b"]
+        );
+        assert!(unset_names("{\"t\":\"{{\"}").is_empty());
     }
 
     #[test]

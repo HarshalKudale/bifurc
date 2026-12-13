@@ -303,9 +303,14 @@ pub fn present(ctx: &mut Context, response: &Response) -> Result<String> {
         checks.push((expect, result));
     }
 
-    let (extracted, extract_failure) = crate::named::evaluate(args.flags("extract"), response.status, parsed.as_ref())?;
-    if !extracted.is_empty() {
-        crate::named::store(ctx, &extracted)?;
+    let (extracted, extract_failure) =
+        crate::named::evaluate(args.flags("extract"), response.status, &response.headers, parsed.as_ref())?;
+    // What a saved request's post-script keeps is kept by its send, per environment; storing it here too would
+    // shadow another environment's value.
+    let to_store: Vec<(String, String)> =
+        extracted.iter().filter(|(name, _)| !ctx.kept_extracts.contains(name)).cloned().collect();
+    if !to_store.is_empty() {
+        crate::named::store(ctx, &to_store)?;
     }
 
     let failed_test = response.tests.iter().find(|test| !test.passed).map(|test| match &test.error {
@@ -322,7 +327,11 @@ pub fn present(ctx: &mut Context, response: &Response) -> Result<String> {
 
     let saved = match args.flag("out") {
         Some(path) => {
-            std::fs::write(path, &response.body).map_err(|e| CliError::msg(format!("cannot write {path}: {e}")))?;
+            // `--each`: a row's variables name its file (`--out page{{page}}.json`).
+            let path = ctx.batch_vars.iter().fold(path.to_string(), |path, (key, value)| {
+                path.replace(&format!("{{{{{key}}}}}"), value.as_str().unwrap_or_default())
+            });
+            std::fs::write(&path, &response.body).map_err(|e| CliError::msg(format!("cannot write {path}: {e}")))?;
             Some(path)
         }
         None => None,

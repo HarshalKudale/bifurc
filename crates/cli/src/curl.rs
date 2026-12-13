@@ -190,12 +190,16 @@ impl Curl {
 
 /// Where `curl` stands in a command line: the first word that is not a global option.
 pub fn at(argv: &[String]) -> Option<usize> {
+    // Our options may come first, as on every other command: `bifurc --session alice curl …`.
     let mut i = 0;
     while i < argv.len() {
-        match argv[i].as_str() {
-            "--no-start" => i += 1,
-            "--data-dir" | "--workspace" | "-w" => i += 2,
-            a if a.starts_with("--data-dir=") || a.starts_with("--workspace=") => i += 1,
+        let word = argv[i].as_str();
+        let long = word.strip_prefix("--").map(|long| long.split_once('=').map_or((long, false), |(n, _)| (n, true)));
+        match long {
+            _ if word == "-w" => i += 2,
+            Some((name, false)) if OURS_VALUE.contains(&name) => i += 2,
+            Some((name, true)) if OURS_VALUE.contains(&name) => i += 1,
+            Some((name, false)) if OURS_SWITCH.contains(&name) || name == "json" => i += 1,
             _ => break,
         }
     }
@@ -261,8 +265,13 @@ pub fn split(argv: &[String]) -> Result<(ParsedArgs, Curl)> {
     let mut items = argv.to_vec();
     items.remove(at);
     // Before `curl`, `-w` is ours (--workspace); after it, it is curl's --write-out, which is not supported.
-    for word in items[..at].iter_mut().filter(|word| *word == "-w") {
-        *word = "--workspace".to_string();
+    for word in items[..at].iter_mut() {
+        match word.as_str() {
+            "-w" => *word = "--workspace".to_string(),
+            // Before `curl`, `--json` is bifurc's JSON output; after it, curl's `--json <data>`.
+            "--json" => *word = "--bifurc-json".to_string(),
+            _ => {}
+        }
     }
     // `bifurc curl "curl -X POST …"`, and what the MCP tool sends after a `--`: the whole command is one word.
     let first = items.iter().position(|a| a == "--").map_or(at, |dashes| {
@@ -304,6 +313,13 @@ pub fn split(argv: &[String]) -> Result<(ParsedArgs, Curl)> {
         }
         for (name, inline) in found {
             let name = if name == "bifurc-json" { name } else { name.trim_start_matches('-').to_string() };
+            // `--json` with no data after it (last, or before another option) asks for bifurc's JSON output, as
+            // on every other command; curl's `--json <data>` always has its data next.
+            let name = match (name.as_str(), &inline, items.get(i)) {
+                ("json", None, None) => "bifurc-json".to_string(),
+                ("json", None, Some(next)) if next.starts_with('-') && next.len() > 1 => "bifurc-json".to_string(),
+                _ => name,
+            };
             let value = match (takes_value(&name), inline) {
                 (false, _) => None,
                 (true, Some(value)) => Some(value),
@@ -481,9 +497,7 @@ fn templatize(entity: &mut Value, ty: &RequestType, vars: &[(String, String)]) -
 
 /// The id of the folder `path` names in the `tree` (`request` or `flow`), creating the folders that are missing.
 pub(crate) fn folder_id(ctx: &mut Context, workspace: &str, tree: &str, parts: &[&str]) -> Result<String> {
-    if ctx.args.flag("workspace").is_some() {
-        return Err(CliError::msg("--folder uses the active workspace: run bifurc workspaces use <workspace>"));
-    }
+    ctx.active_only(|| "--folder uses the active workspace: run bifurc workspaces use <workspace>".to_string())?;
     let config = ctx.request("config.get", json!({}))?;
     let folders = config.get(format!("{tree}Folders")).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut parent: Option<String> = None;
@@ -504,6 +518,81 @@ pub(crate) fn folder_id(ctx: &mut Context, workspace: &str, tree: &str, parts: &
     Ok(parent.expect("a folder path has a part"))
 }
 
+/// The first line of each pair of post-script lines that keep an `--extract name=path`.
+const KEPT: &str = "// bifurc --extract ";
+
+/// The keys and indexes of a plain body path such as `.data.items[0].id`, or `None` for anything else.
+fn plain_path(path: &str) -> Option<Vec<Value>> {
+    let mut rest = path.strip_prefix('.').unwrap_or(path);
+    let mut steps = Vec::new();
+    while !rest.is_empty() {
+        if let Some(inner) = rest.strip_prefix('[') {
+            let (index, after) = inner.split_once(']')?;
+            steps.push(json!(index.parse::<u64>().ok()?));
+            rest = after.strip_prefix('.').unwrap_or(after);
+            continue;
+        }
+        let end = rest.find(['.', '[']).unwrap_or(rest.len());
+        let key = &rest[..end];
+        if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '$') {
+            return None;
+        }
+        steps.push(json!(key));
+        rest = rest[end..].strip_prefix('.').unwrap_or(&rest[end..]);
+    }
+    (!steps.is_empty()).then_some(steps)
+}
+
+/// The post-script lines that keep each `--extract` on every send of a saved request, and the names they keep.
+/// A path a script cannot read (a cookie, a jq filter) is left to this one send.
+fn extract_script(specs: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut names = Vec::new();
+    for spec in specs {
+        let (name, path) = crate::select::parse_pair(spec, "--extract").map_err(CliError::usage)?;
+        let read = if path == "status" {
+            "bc.response.status".to_string()
+        } else if let Some(header) = path.strip_prefix("header.") {
+            format!("bc.response.headers.get({})", json!(header))
+        } else if let Some(steps) = plain_path(&path).filter(|_| !path.starts_with("cookie.")) {
+            format!("bc.response.json(); {}.forEach(function (k) {{ v = v == null ? v : v[k]; }})", Value::Array(steps))
+        } else {
+            continue;
+        };
+        lines.push(format!("{KEPT}{name}={path}"));
+        lines.push(format!(
+            "{{ var v = {read}; if (v != null) bc.environment.set({}, typeof v === \"string\" ? v : JSON.stringify(v)); }}",
+            json!(name)
+        ));
+        names.push(name);
+    }
+    Ok((lines, names))
+}
+
+/// `script` with the lines that keep the `names` replaced by `lines`.
+fn with_kept(script: &str, names: &[String], lines: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut skip = false;
+    for line in script.lines() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if let Some(kept) = line.strip_prefix(KEPT)
+            && names.iter().any(|name| kept.split_once('=').is_some_and(|(n, _)| n == name))
+        {
+            skip = true;
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last().is_some_and(|line| line.trim().is_empty()) {
+        out.pop();
+    }
+    out.extend(lines.iter().map(String::as_str));
+    out.join("\n")
+}
+
 /// Save the request as `name` (updating the one of that name with `--update`); returns its id and the line
 /// that says so.
 fn save(
@@ -512,7 +601,7 @@ fn save(
     ty: &RequestType,
     entity: &mut Value,
     name: &str,
-) -> Result<(String, String)> {
+) -> Result<(String, String, bool)> {
     let args = ctx.args;
     let all: Vec<&RequestType> = TYPES.iter().collect();
     let existing = saved(ctx, workspace, &all)?
@@ -535,12 +624,15 @@ fn save(
         let vars = variables(ctx, workspace)?;
         templatize(entity, ty, &vars)
     };
+    let (kept_lines, kept_names) =
+        if ty.name == "rest" { extract_script(args.flags("extract"))? } else { (Vec::new(), Vec::new()) };
     let parts: Vec<&str> =
         args.flag("folder").map(|f| f.split('/').filter(|p| !p.is_empty()).collect()).unwrap_or_default();
     if args.has("folder") && parts.is_empty() {
         return Err(CliError::usage("--folder needs a folder name"));
     }
     let folder = if parts.is_empty() { None } else { Some(folder_id(ctx, workspace, "request", &parts)?) };
+    let is_new = existing.is_none();
     let id = match existing {
         Some((_, mut found)) => {
             // What the command describes replaces the request's; its id, folder, scripts and tests stay.
@@ -553,12 +645,18 @@ fn save(
             if let Some(folder) = &folder {
                 found["folderId"] = json!(folder);
             }
+            if !kept_names.is_empty() {
+                found["postScript"] = json!(with_kept(&text(&found, "postScript"), &kept_names, &kept_lines));
+            }
             found["workspaceId"] = json!(workspace);
             ctx.request("entity.update", json!({ "kind": ty.kind, "entity": found }))?;
             id_of(&found)
         }
         None => {
             entity["name"] = json!(name);
+            if !kept_names.is_empty() {
+                entity["postScript"] = json!(kept_lines.join("\n"));
+            }
             if let Some(folder) = &folder {
                 entity["folderId"] = json!(folder);
             }
@@ -572,7 +670,16 @@ fn save(
     }
     let place = if parts.is_empty() { String::new() } else { format!(" ({}/)", parts.join("/")) };
     let templated = if used.is_empty() { String::new() } else { format!(" · {} templatized", used.join(", ")) };
-    Ok((id, format!("saved \"{name}\"{place}{templated}")))
+    let keeps = if kept_names.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " · every send keeps {} (per environment)",
+            kept_names.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ")
+        )
+    };
+    ctx.kept_extracts = kept_names;
+    Ok((id, format!("saved \"{name}\"{place}{templated}{keeps}"), is_new))
 }
 
 /// Run the curl command: build the request, save it if asked, send it and print the response.
@@ -612,12 +719,12 @@ pub fn run(ctx: &mut Context, call: &Curl) -> Result<String> {
         }
     }
 
-    let (id, note) = match name {
+    let (id, note, created) = match name {
         Some(name) => {
-            let (id, note) = save(ctx, &workspace, ty, &mut entity, name)?;
-            (Some(id), Some(note))
+            let (id, note, created) = save(ctx, &workspace, ty, &mut entity, name)?;
+            (Some(id), Some(note), created)
         }
-        None => (None, None),
+        None => (None, None, false),
     };
     if args.has("save-only") {
         let note = note.unwrap_or_default();
@@ -644,7 +751,18 @@ pub fn run(ctx: &mut Context, call: &Curl) -> Result<String> {
         payload["jar"] = json!(false);
     }
     add_overrides(ctx, ty, &workspace, None, &mut payload)?;
-    let answer = ctx.request(send, payload)?;
+    let answer = match ctx.request(send, payload) {
+        Ok(answer) => answer,
+        // A request this command just saved and that could not be sent at all (server down, bad host) is
+        // taken back, so the next session does not find a call that never worked.
+        Err(error) => {
+            if created && let Some(id) = &id {
+                let _ = ctx.request("entity.delete", json!({ "kind": ty.kind, "id": id }));
+                eprintln!("not saved \"{}\": the send failed", name.unwrap_or_default());
+            }
+            return Err(error);
+        }
+    };
     let response = if ty.name == "rest" { Response::from_rest(&answer) } else { Response::from_text(&answer) };
     let mut shown = present(ctx, &response);
     if call.fail && response.status >= 400 {
@@ -719,6 +837,26 @@ mod tests {
         assert!(args.has("json"));
         let (args, _) = splitting(&["--json={\"a\":1}", "https://h/u"]).unwrap();
         assert!(!args.has("json"));
+        // With no data after it, --json is the output every other command means by it.
+        for argv in [&["https://h/u", "--json"][..], &["https://h/u", "--json", "--body"][..]] {
+            let (args, call) = splitting(argv).unwrap();
+            assert_eq!(call.tokens, ["https://h/u"]);
+            assert!(args.has("json"));
+        }
+    }
+
+    #[test]
+    fn our_options_may_come_before_curl() {
+        let argv: Vec<String> =
+            ["--session", "alice", "--json", "--env=staging", "curl", "--json", "{}", "https://h/u"]
+                .map(String::from)
+                .into();
+        assert_eq!(at(&argv), Some(4));
+        let (args, call) = split(&argv).unwrap();
+        assert_eq!((args.flag("session"), args.flag("env")), (Some("alice"), Some("staging")));
+        assert!(args.has("json"));
+        assert_eq!(call.tokens, ["--json", "{}", "https://h/u"]);
+        assert_eq!(at(&["--session".to_string(), "alice".to_string(), "env".to_string()]), None);
     }
 
     #[test]
@@ -950,6 +1088,52 @@ mod tests {
         assert_eq!((update["url"].clone(), update["testScript"].clone()), (json!("https://h/u"), json!("// kept")));
         assert_eq!(update["name"], "create USER");
         assert!(payloads(&calls, "request.send").is_empty());
+    }
+
+    #[test]
+    fn a_saved_request_keeps_its_extracts_in_its_post_script_on_every_send() {
+        assert_eq!(plain_path(".data.items[0].id"), Some(vec![json!("data"), json!("items"), json!(0), json!("id")]));
+        assert_eq!(plain_path("csrfToken"), Some(vec![json!("csrfToken")]));
+        assert_eq!(plain_path(".items[] | .id"), None);
+        assert_eq!(plain_path("."), None);
+
+        let existing = json!([{ "id": "r7", "name": "Login", "method": "POST", "url": "old", "headers": {}, "body": "",
+            "postScript": "console.log(1);\n// bifurc --extract csrf=.old\n{ old }\n// bifurc --extract other=.x\n{ x }" }]);
+        let (done, calls) = go(
+            &[
+                "https://h/login",
+                "--save",
+                "Login",
+                "--update",
+                "--save-only",
+                "--extract",
+                "csrf=.data.csrf",
+                "--extract",
+                "token=header.X-Token",
+                "--extract",
+                "sid=cookie.sid",
+                "--extract",
+                "n=.a | length",
+            ],
+            answers("https://h/login", json!({}), "", &[], existing),
+        );
+        assert_eq!(done.unwrap(), "saved \"Login\" · every send keeps {{csrf}}, {{token}} (per environment)");
+        let script = payloads(&calls, "entity.update")[0]["entity"]["postScript"].as_str().unwrap().to_string();
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(
+            &lines[..5],
+            [
+                "console.log(1);",
+                "// bifurc --extract other=.x",
+                "{ x }",
+                "// bifurc --extract csrf=.data.csrf",
+                "{ var v = bc.response.json(); [\"data\",\"csrf\"].forEach(function (k) { v = v == null ? v : v[k]; }); \
+             if (v != null) bc.environment.set(\"csrf\", typeof v === \"string\" ? v : JSON.stringify(v)); }",
+            ]
+        );
+        assert_eq!(lines[5], "// bifurc --extract token=header.X-Token");
+        assert!(lines[6].starts_with("{ var v = bc.response.headers.get(\"X-Token\");"));
+        assert_eq!(lines.len(), 7);
     }
 
     #[test]

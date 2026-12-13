@@ -66,6 +66,18 @@ pub fn config() -> Value {
     })
 }
 
+/// `answers` with the engine's config first, for a command line that names a workspace (`-w`), which is looked
+/// up by id or name.
+pub fn naming(mut answers: Vec<Answer>) -> Vec<Answer> {
+    answers.insert(0, ("config.get", Ok(config())));
+    answers
+}
+
+/// The calls without the reads of the config that looked up a named workspace.
+pub fn past_lookup(calls: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    calls.into_iter().filter(|(command, _)| command != "config.get").collect()
+}
+
 /// Run `f` for the arguments, with an engine that gives `answers`; returns the result and the calls made.
 pub fn run(
     argv: &[&str],

@@ -2,6 +2,7 @@
 //!
 //! Grammar: `.`, `.a.b`, `."a key"`, `.["a key"]`, `.a[0]`, `.a[-1]`, `.a[]`, then optional `| length`, `| keys`,
 //! `| first`, `| last` or another path. A missing key or index is `null`; indexing a scalar is an error.
+//! Anything else is run as full jq ([`crate::jq`]): `select(...)`, `map`, `[...]`, arithmetic, and so on.
 
 use std::cmp::Ordering;
 
@@ -33,7 +34,7 @@ enum Stage {
 
 /// Characters that end an unquoted key.
 fn ends_key(c: char) -> bool {
-    c.is_whitespace() || ".[]|=!<>\"".contains(c)
+    c.is_whitespace() || ".[]|=!<>\",(){}".contains(c)
 }
 
 struct Parser {
@@ -272,7 +273,22 @@ fn run(value: &Value, stages: &[Stage]) -> Result<Vec<Value>, String> {
 
 /// Every output of `path` applied to `value`: one value, or several when the path iterates with `[]`.
 pub fn select(value: &Value, path: &str) -> Result<Vec<Value>, String> {
-    run(value, &parse_pipeline(path)?)
+    match parse_pipeline(path) {
+        Ok(stages) => {
+            let found = run(value, &stages)?;
+            // A bare word the body lacks, such as `tojson` or `@json`, is jq rather than a key.
+            let bare = !path.trim_start().starts_with(['.', '[']);
+            if bare
+                && found.iter().all(Value::is_null)
+                && let Ok(jq) = crate::jq::run(value, path)
+            {
+                return Ok(jq);
+            }
+            Ok(found)
+        }
+        // jq when the subset does not read it; the subset's own reason when jq does not either.
+        Err(reason) => crate::jq::run(value, path).map_err(|e| if e.contains("not a jq filter") { reason } else { e }),
+    }
 }
 
 /// What `--select` prints: one value per line, strings raw, everything else compact JSON.
@@ -354,6 +370,8 @@ fn order(a: &Value, b: &Value) -> Option<Ordering> {
 enum Subject {
     Status,
     Path(Vec<Stage>),
+    /// A whole jq filter that has to yield only `true`, e.g. `[.items[] | select(.done)] | length == 3`.
+    Jq(String),
 }
 
 /// A parsed `--expect '<lhs> <op> <rhs>'`.
@@ -392,14 +410,19 @@ pub fn parse(text: &str) -> Result<Expectation, String> {
         }
         _ => {
             let mut parser = Parser::new(text);
-            let stages = parser.pipeline()?;
-            let lhs = parser.since(0).trim_end().to_string();
-            (Subject::Path(stages), lhs, parser)
+            match parser.pipeline() {
+                Ok(stages) => {
+                    let lhs = parser.since(0).trim_end().to_string();
+                    (Subject::Path(stages), lhs, parser)
+                }
+                Err(_) if !text.is_empty() => return jq_expectation(text).map_err(|_| usage()),
+                Err(e) => return Err(e),
+            }
         }
     };
     parser.skip_ws();
     let rest: String = parser.chars[parser.pos..].iter().collect();
-    let (op, after) = [
+    let op_after = [
         ("==", Op::Eq),
         ("!=", Op::Ne),
         ("<=", Op::Le),
@@ -409,22 +432,52 @@ pub fn parse(text: &str) -> Result<Expectation, String> {
         ("contains", Op::Contains),
     ]
     .into_iter()
-    .find_map(|(symbol, op)| rest.strip_prefix(symbol).map(|after| (op, after)))
-    .ok_or_else(usage)?;
+    .find_map(|(symbol, op)| rest.strip_prefix(symbol).map(|after| (op, after)));
+    let Some((op, after)) = op_after else {
+        // `(.items | length) == 10`: the subset read a start of it, jq reads the whole as a test.
+        let a_test =
+            ["==", "!=", "<", ">", " and ", " or ", "all(", "any(", "test(", "contains(", "startswith(", "endswith("];
+        return match a_test.iter().any(|word| text.contains(word)) {
+            true => jq_expectation(text).map_err(|_| usage()),
+            false => Err(usage()),
+        };
+    };
     let rhs = after.trim();
     if rhs.is_empty() {
         return Err(usage());
     }
+    // `.a == 1 and .b == 2`: the subset read only the first comparison; jq reads the whole as a test.
+    let one_string =
+        rhs.len() > 1 && rhs.starts_with('"') && rhs.ends_with('"') && !rhs[1..rhs.len() - 1].contains('"');
+    if matches!(subject, Subject::Path(_)) && !one_string && [" and ", " or ", "|"].iter().any(|w| rhs.contains(w)) {
+        return jq_expectation(text).map_err(|_| usage());
+    }
     Ok(Expectation { lhs, subject, op, rhs: rhs.to_string(), wanted: literal(rhs) })
+}
+
+/// An expectation that is a whole jq filter, when jq reads it.
+fn jq_expectation(text: &str) -> Result<Expectation, String> {
+    crate::jq::run(&Value::Null, text).or_else(|e| if e.contains("not a jq filter") { Err(e) } else { Ok(vec![]) })?;
+    Ok(Expectation {
+        lhs: text.to_string(),
+        subject: Subject::Jq(text.to_string()),
+        op: Op::Eq,
+        rhs: "true".to_string(),
+        wanted: Value::Bool(true),
+    })
 }
 
 impl Expectation {
     /// Passes when the comparison holds for every value the left side yields (and it yields some).
     pub fn check(&self, body: &Value, status: u16) -> Result<(), String> {
-        let head = format!("expect {} {} {}", self.lhs, self.op.symbol(), self.rhs);
+        let head = match &self.subject {
+            Subject::Jq(filter) => format!("expect {filter}"),
+            _ => format!("expect {} {} {}", self.lhs, self.op.symbol(), self.rhs),
+        };
         let found = match &self.subject {
             Subject::Status => vec![Value::Number(Number::from(status))],
             Subject::Path(stages) => run(body, stages).map_err(|e| format!("{head}, {e}"))?,
+            Subject::Jq(filter) => crate::jq::run(body, filter).map_err(|e| format!("{head}, {e}"))?,
         };
         if found.is_empty() {
             return Err(format!("{head}, got no value"));
@@ -819,5 +872,32 @@ mod tests {
         assert_eq!(patch(&mut v, ".items[5]=1").unwrap_err(), "index 5 is out of range");
         assert_eq!(patch(&mut v, ".items.x=1").unwrap_err(), "cannot index array with \"x\"");
         assert_eq!(patch(&mut v, ".s").unwrap_err(), "patch '.s' should look like '<path>=<value>'");
+    }
+
+    #[test]
+    fn what_the_subset_does_not_read_runs_as_jq() {
+        let body =
+            json!({"items": [{"id": 1, "s": "open", "p": "high"}, {"id": 2, "s": "done"}, {"id": 3, "s": "open"}]});
+        assert_eq!(select(&body, r#"[.items[] | select(.s == "open")] | length"#).unwrap(), [json!(2)]);
+        assert_eq!(select(&body, r#".items[] | select(.p == "high") | .id"#).unwrap(), [json!(1)]);
+        let pass = parse(r#"[.items[] | select(.s == "open")] | length == 2"#).unwrap();
+        assert!(pass.check(&body, 200).is_ok());
+        let fail = parse(r#".items | all(.s == "open")"#).unwrap();
+        assert_eq!(fail.check(&body, 200).unwrap_err(), r#"expect .items | all(.s == "open"), got false"#);
+        assert!(parse("(.items | length) == 3").unwrap().check(&body, 200).is_ok());
+        // The subset still reads what it reads, a string on the right included.
+        assert!(parse(".items[0].s == open").unwrap().check(&body, 200).is_ok());
+        assert!(parse("nonsense ((").is_err());
+        // Joined comparisons are one jq test, not a comparison with a long right side.
+        assert!(parse(r#".items[0].id == 1 and .items[0].s == "open""#).unwrap().check(&body, 200).is_ok());
+        assert!(parse(r#".items[0].id == 1 and .items[0].s == "done""#).unwrap().check(&body, 200).is_err());
+        assert!(parse(r#".items[0].s == "open or done""#).unwrap().check(&body, 200).is_err());
+        assert_eq!(select(&body, ".items[0].id,.items[0].s").unwrap(), [json!(1), json!("open")]);
+        // A bare word the body lacks is jq; one it has is still the key.
+        assert_eq!(select(&json!({"a": 1}), "@json").unwrap(), [json!(r#"{"a":1}"#)]);
+        assert_eq!(select(&json!({"a": 1}), "tojson").unwrap(), [json!(r#"{"a":1}"#)]);
+        assert_eq!(select(&json!({"tojson": 5}), "tojson").unwrap(), [json!(5)]);
+        assert_eq!(select(&json!({"a": 1}), "missing").unwrap(), [Value::Null]);
+        assert_eq!(select(&body, "[.items[0].id, .items[0].s] | @tsv").unwrap(), [json!("1\topen")]);
     }
 }

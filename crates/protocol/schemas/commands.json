@@ -1136,6 +1136,9 @@
    "properties": {
     "workspaceId": {
      "type": "string"
+    },
+    "environmentId": {
+     "type": "string"
     }
    },
    "required": [
