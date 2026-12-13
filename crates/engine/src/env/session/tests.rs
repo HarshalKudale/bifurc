@@ -248,7 +248,8 @@ async fn a_workspace_that_keeps_cookies_keeps_its_sessions_variables_through_a_r
     };
     let file = crate::workspace::paths::data_dir().join("sessions").join(format!("{WS}.json"));
 
-    // Cleared on restart (the default): the variables live in memory only.
+    // Cleared on restart (kept is the default): the variables live in memory only.
+    configure(false).await;
     let mut a = Connection::open(&registry, events, Some("a")).await;
     a.ask("session.setVariables", json!({ "variables": { "csrf": "t1" } })).await;
     assert!(!file.exists());

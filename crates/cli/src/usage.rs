@@ -624,8 +624,8 @@ The cookies the workspace's requests were given and send back. Values print mask
   list [--domain <d>] [--reveal]         One line per cookie; --reveal shows values on a terminal
   set <domain|url> <name>=<value>        Seed a cookie (host-only, path /), e.g. a feature flag
   clear [--domain <d>]                   Forget all cookies, or one domain's
-  configure --clear true|false           Forget cookies when the engine restarts (the default), or keep them,
-                                         and the sessions' jars and variables, through a restart";
+  configure --clear true|false           true: forget cookies when the engine restarts; false (the default):
+                                         keep them, and the sessions' jars and variables, through a restart";
 
 const SESSION: &str = "Usage: bifurc session [show | reset]
 
@@ -712,8 +712,8 @@ The root certificate HTTPS interception signs with. HTTPS itself is switched wit
 
 const SERVICES: &str = "Usage: bifurc services <verb>
 
-Dev servers the engine runs in the background (they outlive this command, end with the engine, and are
-stopped as a whole process tree). A definition is saved in the workspace (devservices/); the output of each
+Dev servers the engine runs in the background (they outlive this command, are stopped as a whole process
+tree with the engine, and the ones running start again when the engine restarts). A definition is saved in the workspace (devservices/); the output of each
 is kept in memory, last 5000 lines. Read it with: bifurc logs <service> [--errors] [--since 2m] [--grep x] [--last 50]
 (--errors: warn/error lines and stack traces, repeats as `line ×42`). Free a port with: bifurc port free <port> [--kill]
 

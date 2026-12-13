@@ -4,9 +4,9 @@
 //! request and [`collect`] on its response. Outside a scope both do nothing, so traffic that only passes
 //! through the engine (the proxies, health checks) never meets the jar.
 //!
-//! A jar lives as long as the engine. A workspace whose `clearCookiesOnRestart` is off also has its jar, and
-//! the jar of each named session, written beside `app.json` (never in the workspace's repository) and read back
-//! after a restart. A task's own jar under [`private`] is never written.
+//! A workspace keeps its jar, and the jar of each named session, through an engine restart: written beside
+//! `app.json` (never in the workspace's repository) and read back. A workspace whose `clearCookiesOnRestart` is
+//! on forgets them when the engine stops. A task's own jar under [`private`] is never written.
 //!
 //! Unlike a browser, the jar keeps a site's cookies apart by port when the address names one: two local
 //! servers (dev on :3000, staging on :3001) each keep their own login. An address on the scheme's own port
@@ -172,7 +172,7 @@ pub fn clears_on_restart(ws_id: &str) -> bool {
         .workspace(ws_id)
         .and_then(|ws| ws.get("clearCookiesOnRestart"))
         .and_then(Value::as_bool)
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 /// The jar for addresses of `url`'s port (see [`port_suffix`]), read from its file the first time it is asked
@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(echoed["headers"]["cookie"], "csrf=c1; sid=s1");
 
         let listed = call("cookies.list", json!({ "workspaceId": "ws1" })).await;
-        assert_eq!(listed["clearOnRestart"], true);
+        assert_eq!(listed["clearOnRestart"], false);
         assert_eq!(listed["domains"][0]["domain"], format!("127.0.0.1:{}", base.rsplit(':').next().unwrap()));
         assert_eq!(listed["domains"][0]["cookies"][1]["name"], "sid");
         assert_eq!(listed["domains"][0]["cookies"][1]["expires"], Value::Null);
@@ -610,7 +610,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cookies_outlive_the_engine_only_when_the_workspace_keeps_them() {
+    async fn cookies_outlive_the_engine_unless_the_workspace_clears_them() {
         let _root = scratch_data_root();
         forget("ws1");
         let login = || scoped("ws1", async { collect("http://h.test/", &response(&["sid=abc"])) });
@@ -619,12 +619,9 @@ mod tests {
             scoped("ws1", async { sent("http://h.test/", None) })
         };
 
+        // Kept by default.
         login().await;
-        assert!(!jar_file("ws1", "").exists());
-        assert_eq!(after_restart().await, None);
-
-        call("cookies.configure", json!({ "workspaceId": "ws1", "clearOnRestart": false })).await;
-        login().await;
+        assert!(jar_file("ws1", "").exists());
         assert_eq!(after_restart().await.as_deref(), Some("sid=abc"));
 
         scoped("ws1", async { collect("http://h.test:3000/", &response(&["sid=port"])) }).await;
@@ -632,6 +629,13 @@ mod tests {
         call("cookies.configure", json!({ "workspaceId": "ws1", "clearOnRestart": true })).await;
         assert!(!jar_file("ws1", "").exists() && !jar_file("ws1", "@3000").exists());
         assert_eq!(after_restart().await, None);
+        login().await;
+        assert!(!jar_file("ws1", "").exists());
+        assert_eq!(after_restart().await, None);
+
+        call("cookies.configure", json!({ "workspaceId": "ws1", "clearOnRestart": false })).await;
+        login().await;
+        assert_eq!(after_restart().await.as_deref(), Some("sid=abc"));
     }
 
     #[tokio::test]

@@ -505,7 +505,7 @@ pub fn verbs() -> Vec<Verb> {
             "Say whether the cookies are forgotten when the engine restarts.",
         )
         .args(vec![
-            option("clear", "clearOnRestart", Take::Bool, "true: forgotten on a restart; false: kept.").required(),
+            option("clear", "clearOnRestart", Take::Bool, "true: forgotten on a restart; false (the default): kept.").required(),
         ]),
         // -- Git: sync, history -------------------------------------------------------------------------------
         verb(
