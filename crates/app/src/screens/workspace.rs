@@ -1089,7 +1089,7 @@ impl WorkspaceScreen {
 
     fn cookies_page(&self, cx: &mut Context<Self>) -> SettingPage {
         let this = cx.weak_entity();
-        let clear_on_restart = self.cookies.get("clearOnRestart").and_then(Value::as_bool).unwrap_or(true);
+        let clear_on_restart = self.cookies.get("clearOnRestart").and_then(Value::as_bool).unwrap_or(false);
         let domains = self.cookies.get("domains").and_then(Value::as_array).cloned().unwrap_or_default();
         let cookies_of = |entry: &Value| entry.get("cookies").and_then(Value::as_array).cloned().unwrap_or_default();
         let total: usize = domains.iter().map(|entry| cookies_of(entry).len()).sum();

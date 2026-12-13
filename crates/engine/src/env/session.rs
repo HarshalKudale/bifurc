@@ -6,8 +6,8 @@
 //! afterwards instead of being written to the environment's file. A connection with no name is the default
 //! session: the app's jar, the stored environment and script writes to the file as always; only the runtime
 //! variables the command line extracts (`--extract`, `vars set`) are kept, in a layer the app never sees.
-//! Layers live as long as the engine. A workspace that keeps its cookies through a restart (its
-//! `clearCookiesOnRestart` is off) keeps its layers too, in `sessions/<workspace>.json` beside `app.json`, so a
+//! A workspace that keeps its cookies through a restart (the default: its `clearCookiesOnRestart` is off) keeps
+//! its layers too, in `sessions/<workspace>.json` beside `app.json`, so a
 //! login and the token taken from it come back together.
 
 use std::{

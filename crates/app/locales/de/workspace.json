@@ -98,7 +98,7 @@
   "delete.confirm": "Löschen",
   "cookies.restart_group": "Beim Neustart",
   "cookies.clear_on_restart": "Cookies beim Neustart der Engine löschen",
-  "cookies.clear_on_restart_description": "Anfragen behalten die Cookies, die ein Server setzt, und senden sie wie ein Browser an dieselbe Website zurück: Auf eine Anmeldung folgen die nachfolgenden Anfragen, eine Abmeldung beendet sie. Ist dies deaktiviert, bleiben die Cookies auch auf diesem Computer erhalten und überstehen einen Neustart.",
+  "cookies.clear_on_restart_description": "Anfragen behalten die Cookies, die ein Server setzt, und senden sie wie ein Browser an dieselbe Website zurück: Auf eine Anmeldung folgen die nachfolgenden Anfragen, eine Abmeldung beendet sie. Ist dies deaktiviert (Standard), bleiben die Cookies auch auf diesem Computer erhalten und überstehen einen Neustart.",
   "cookies.keywords": "cookie,sitzung,anmeldung,neustart",
   "cookies.none": "Für diesen Arbeitsbereich sind keine Cookies gespeichert.",
   "cookies.one": "1 Cookie ist gespeichert.",

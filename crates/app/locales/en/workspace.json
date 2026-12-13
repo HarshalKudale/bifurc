@@ -98,7 +98,7 @@
   "delete.confirm": "Delete",
   "cookies.restart_group": "On restart",
   "cookies.clear_on_restart": "Clear cookies when the engine restarts",
-  "cookies.clear_on_restart_description": "Requests keep the cookies a server sets and send them back to the same site, as a browser does: a login is followed by the requests after it, a logout ends it. Turned off, the cookies are also kept on this computer and survive a restart.",
+  "cookies.clear_on_restart_description": "Requests keep the cookies a server sets and send them back to the same site, as a browser does: a login is followed by the requests after it, a logout ends it. Turned off (the default), the cookies are also kept on this computer and survive a restart.",
   "cookies.keywords": "cookie,session,login,restart",
   "cookies.none": "No cookies are stored for this workspace.",
   "cookies.one": "1 cookie is stored.",
