@@ -1,0 +1,146 @@
+name: Microsoft Store
+
+# Manual only. Takes the unsigned MSIX that Release attached to a release (draft or published) and submits it to the
+# Microsoft Store. Nothing triggers this automatically, and the job waits for the msstore environment's approval.
+# See docs/releasing.md for the one-time setup and where this sits in the release steps.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to take the Windows package from (e.g. v0.7.0)"
+        required: true
+      draft_only:
+        description: "Upload the package but leave the submission as a draft in Partner Center"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msstore
+  cancel-in-progress: false
+
+env:
+  # Bifurc's Store ID in Partner Center.
+  STORE_PRODUCT_ID: 9NCB4FDZZQPV
+  # Pinned so a new CLI release can't change what runs here without a PR.
+  MSSTORE_CLI_VERSION: v0.4.5
+
+jobs:
+  submit:
+    runs-on: windows-latest
+    environment: msstore
+    permissions:
+      # A draft release is only visible to a token that can write contents. Nothing here writes to the repository.
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the branch and the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "Tag must look like v0.7.0, not '$env:TAG'." }
+          if ($env:GITHUB_REF -ne 'refs/heads/master') { throw 'Run this from master.' }
+
+      - name: Download the Store package from the release
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $version = $env:TAG.Substring(1)
+          $name = "Bifurc-$version-UNSIGNED-for-store-upload.msix"
+          # Look the release up in the list, because a draft can't be fetched by its tag.
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json |
+            Where-Object { $_.tag_name -eq $env:TAG } | Select-Object -First 1
+          if (-not $release) { throw "No release with tag $env:TAG." }
+          $asset = $release.assets | Where-Object { $_.name -eq $name }
+          if (-not $asset) {
+            throw "$env:TAG has no $name. It is deleted from the draft after the Store upload; rerun Release if you need it again."
+          }
+          # Only the Release workflow uploads this file. Refuse one that a person put there by hand.
+          if ($asset.uploader.login -ne 'github-actions[bot]') {
+            throw "$name was uploaded by $($asset.uploader.login), not by the Release workflow."
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'msstore'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $name --dir $dir --clobber
+          if ($LASTEXITCODE) { throw 'gh release download failed.' }
+          $path = Join-Path $dir $name
+          if ($asset.digest) {
+            $hash = 'sha256:' + (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $asset.digest) { throw "Downloaded file is $hash, the release says $($asset.digest)." }
+          }
+          "path=$path" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Check the package name and version
+        env:
+          PACKAGE: ${{ steps.package.outputs.path }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($env:PACKAGE)
+          try {
+            $entry = $zip.GetEntry('AppxManifest.xml')
+            if (-not $entry) { throw 'The package has no AppxManifest.xml.' }
+            $reader = New-Object System.IO.StreamReader($entry.Open())
+            [xml]$manifest = $reader.ReadToEnd()
+            $reader.Dispose()
+          } finally { $zip.Dispose() }
+          [xml]$ours = Get-Content packaging/windows/AppxManifest.xml
+          $identity = $manifest.Package.Identity
+          if ($identity.Name -ne $ours.Package.Identity.Name) { throw "Package name is $($identity.Name)." }
+          if ($identity.Publisher -ne $ours.Package.Identity.Publisher) { throw "Publisher is $($identity.Publisher)." }
+          if ($identity.Version -ne "$env:VERSION.0") { throw "Package version is $($identity.Version), expected $env:VERSION.0." }
+          Write-Host "Submitting $($identity.Name) $($identity.Version)."
+
+      - name: Set up the Microsoft Store CLI
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+        with:
+          version: ${{ env.MSSTORE_CLI_VERSION }}
+
+      - name: Sign in to Partner Center
+        env:
+          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: |
+          foreach ($name in 'TENANT_ID', 'SELLER_ID', 'CLIENT_ID', 'CLIENT_SECRET') {
+            if (-not (Get-Item "env:$name" -ErrorAction SilentlyContinue).Value) {
+              throw "The msstore environment has no PARTNER_CENTER_$name secret. See docs/releasing.md."
+            }
+          }
+          msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE) { throw 'msstore reconfigure failed.' }
+
+      - name: Submit to the Store
+        env:
+          PACKAGE: ${{ steps.package.outputs.path }}
+          DRAFT_ONLY: ${{ inputs.draft_only }}
+        run: |
+          $cliArgs = @($env:PACKAGE, '--appId', $env:STORE_PRODUCT_ID)
+          if ($env:DRAFT_ONLY -eq 'true') { $cliArgs += '--noCommit' }
+          msstore publish @cliArgs
+          if ($LASTEXITCODE) { throw 'msstore publish failed.' }
+
+      - name: Summary
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.package.outputs.version }}
+          DRAFT_ONLY: ${{ inputs.draft_only }}
+        run: |
+          $what = if ($env:DRAFT_ONLY -eq 'true') { 'uploaded as a draft submission; submit it in Partner Center' } else { 'submitted for certification' }
+          @(
+            "## Bifurc $env:VERSION $what"
+            "1. Delete the unsigned MSIX from the release: ``gh release delete-asset $env:TAG Bifurc-$env:VERSION-UNSIGNED-for-store-upload.msix -y``"
+            '2. Once certification is done, attach the signed package (docs/releasing.md, step 7).'
+          ) -join "`n" >> $env:GITHUB_STEP_SUMMARY

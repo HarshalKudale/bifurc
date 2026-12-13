@@ -173,7 +173,7 @@ jobs:
           for f in SHA256SUMS-*.txt; do gh release delete-asset "$TAG" "$f" -y --repo "$GITHUB_REPOSITORY"; done
           {
             echo "## Draft v${{ inputs.version }} is ready"
-            echo "1. Download the UNSIGNED MSIX from the draft and submit it in Partner Center."
+            echo "1. Run the Microsoft Store workflow with $TAG (or submit the UNSIGNED MSIX in Partner Center by hand)."
             echo "2. Delete that asset from the draft: \`gh release delete-asset $TAG Bifurc-${{ inputs.version }}-UNSIGNED-for-store-upload.msix -y\`"
             echo "3. Publish the draft; don't wait for the Store."
             echo "4. Run Publish release in bifurc-studio. See docs/releasing.md."
