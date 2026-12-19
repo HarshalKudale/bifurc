@@ -704,9 +704,6 @@
     "tlsEnabled": {
      "type": "boolean"
     },
-    "telemetryEnabled": {
-     "type": "boolean"
-    },
     "updateCheckEnabled": {
      "type": "boolean"
     },

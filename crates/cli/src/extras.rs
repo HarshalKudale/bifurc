@@ -20,8 +20,7 @@ const TREES: [(&str, &str); 4] =
     [("request", "requestFolders"), ("mock", "mockFolders"), ("flow", "flowFolders"), ("rule", "ruleFolders")];
 
 /// The settings of `settings show`: the engine's, without the workspace's items the snapshot also holds.
-const SETTINGS: [&str; 6] =
-    ["port", "forwardProxyPort", "companionPort", "tlsEnabled", "telemetryEnabled", "updateCheckEnabled"];
+const SETTINGS: [&str; 5] = ["port", "forwardProxyPort", "companionPort", "tlsEnabled", "updateCheckEnabled"];
 
 /// How often a run is asked whether it has finished.
 const RUN_POLL: Duration = Duration::from_millis(300);

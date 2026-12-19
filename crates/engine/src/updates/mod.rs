@@ -6,7 +6,7 @@
 //! Store, Microsoft's installer for it and winget all install it); its action is `install`: `update.apply`
 //! stops Bifurc, runs `winget upgrade` in a process of its own, opens Bifurc's Store page when winget could
 //! not do it, and opens Bifurc again. On macOS and Linux the action is `install` too: `update.apply` runs
-//! `install.sh` from the website in a process of its own, which installs the new version over this one, then
+//! `install.sh` from the newest GitHub release in a process of its own, which installs the new version over this one, then
 //! stops the engine and opens Bifurc again; `event.update.progress` follows it. A package manager updates its
 //! own installs. Anything else is offered a download.
 //!
@@ -37,12 +37,12 @@ use crate::{
     workspace::{paths::data_dir, settings::load_settings},
 };
 
-/// The manifest, served by the website.
-const MANIFEST_URLS: [&str; 1] = ["https://bifurc.app/updates/v1/stable.json"];
+/// The manifest, attached to every release. `latest/download` follows the newest published release.
+const MANIFEST_URLS: [&str; 1] = ["https://github.com/Bifurc/bifurc/releases/latest/download/stable.json"];
 /// Bifurc's page in the Store app, which has the Update button for an install that has one to take.
 const STORE_PAGE_URL: &str = "ms-windows-store://pdp/?productid=9NCB4FDZZQPV";
-/// What `update.apply` runs: the same script a person pastes into a terminal.
-const INSTALL_SCRIPT_URL: &str = "https://bifurc.app/install.sh";
+/// What `update.apply` runs: the same script a person pastes into a terminal, attached to every release.
+const INSTALL_SCRIPT_URL: &str = "https://github.com/Bifurc/bifurc/releases/latest/download/install.sh";
 /// Bifurc in winget, which installs it from the Store.
 const WINGET_ID: &str = "9NCB4FDZZQPV";
 /// Stops this engine (which closes the interfaces) first, since Windows replaces the Store's package only when

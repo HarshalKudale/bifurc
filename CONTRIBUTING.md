@@ -5,8 +5,8 @@ be declined to keep the scope small. Open an issue before starting anything bigg
 
 ## Before you open a pull request
 
-1. Read the [LICENSE](LICENSE). Bifurc is free for personal and non-commercial use; you may change your own copy
-   and send changes upstream, but not distribute changed versions.
+1. Read the [LICENSE](LICENSE). Bifurc is licensed under the GNU AGPL 3.0 or later, and your contribution will be
+   too.
 2. Sign the [CLA](CLA.md). A bot asks you on your first PR.
 3. Keep the change focused: one logical change per PR, explain the user impact, no unrelated cleanup.
 4. Add no new telemetry or network calls without discussing it in an issue first.
@@ -23,9 +23,9 @@ cargo test --workspace --locked
 ```
 
 GitHub sign-in in a dev build needs your own GitHub OAuth App with device flow enabled. Put its client id in
-`.env` (see `.env.example`). Builds you make yourself send no analytics.
+`.env` (see `.env.example`).
 
-User documentation lives on the website, [bifurc.app/docs](https://bifurc.app/docs). Developer documentation is
+User documentation lives on the website, [bifurc.github.io/docs](https://bifurc.github.io/docs). Developer documentation is
 in [docs/](docs/). Update the docs when behavior changes.
 
 ## Commits and PRs
@@ -39,4 +39,4 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## Need help?
 
-See [SUPPORT.md](SUPPORT.md), or write to **contact@bifurc.app**.
+See [SUPPORT.md](SUPPORT.md).

@@ -74,8 +74,6 @@
   "keywords.download": "download",
   "keywords.automatic": "automatisch",
   "keywords.network": "netzwerk",
-  "keywords.telemetry": "telemetrie",
-  "keywords.tracking": "tracking",
 
   "engine.name": "Engine",
   "engine.runtime_group": "Engine-Laufzeit",
@@ -162,8 +160,6 @@
   "about.terms": "Nutzungsbedingungen",
   "about.privacy_policy": "Datenschutzerklärung",
 
-  "telemetry.title": "Anonyme Nutzungsanalysen",
-  "telemetry.description": "Standardmäßig aktiviert. Welche Art von Aktion in der App und in den eigenen Arbeitsbereichen erfolgt und an welcher Stelle im Code von Bifurc ein Absturz oder Fehler auftrat, niemals der Inhalt. Bei Deaktivierung wird nur gemeldet, dass Bifurc auf diesem Gerät installiert wurde, einmalig.",
 
   "privacy.group": "Datenschutz",
 

@@ -59,11 +59,11 @@
   "error.accepted": "Couldn't record that you accepted. {message}",
   "error.finish": "Couldn't finish the setup. {message}",
 
-  "terms.body": "The terms of service are the agreement between you and Bifurc: what you may use the app for, what it comes with and without, and who is responsible for what. They also say that anonymous usage analytics are on by default and can be turned off in Settings, under About. Read them before you go on.",
+  "terms.body": "The terms of service are the agreement between you and Bifurc: what it comes with and without, and who is responsible for what. Read them before you go on.",
   "terms.link_label": "The full terms:",
   "terms.accept_label": "I have read and accept the terms of service",
 
-  "privacy.body": "Your workspaces, requests and captured traffic stay on this computer. Bifurc sends anonymous usage analytics: what kind of thing you do, from which interface and on which platform, and where in Bifurc's own code it crashed or failed. Never a name, a URL, a path or anything you typed. They are on by default once you accept, and you can turn them off at any time in Settings, under About; that Bifurc was installed on this device is still reported, once.",
+  "privacy.body": "Your workspaces, requests and captured traffic stay on this computer. Bifurc has no analytics and sends nothing about you or what you do. It asks GitHub once a day whether a newer release is out, which you can turn off in Settings, and otherwise talks to GitHub only when you sign in to sync.",
   "privacy.link_label": "The full policy:",
   "privacy.accept_label": "I have read and accept the privacy policy",
 

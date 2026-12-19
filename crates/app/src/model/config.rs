@@ -100,8 +100,6 @@ pub struct EngineSettings {
     pub companion_port: u16,
     pub minimize_to_tray: bool,
     pub tls_enabled: bool,
-    /// Anonymous usage analytics are not turned off.
-    pub telemetry_enabled: bool,
     /// The engine looks for a newer version once a day.
     pub update_check_enabled: bool,
     /// Unpinned captured exchanges kept; `None` = not set (the engine's default).
@@ -481,7 +479,6 @@ impl ConfigSnapshot {
                 companion_port: port("companionPort"),
                 minimize_to_tray: flag("minimizeToTray"),
                 tls_enabled: flag("tlsEnabled"),
-                telemetry_enabled: config.get("telemetryEnabled").and_then(Value::as_bool).unwrap_or(true),
                 update_check_enabled: config.get("updateCheckEnabled").and_then(Value::as_bool).unwrap_or(true),
                 capture_limit: config.get("captureLimit").and_then(Value::as_u64),
                 trace_header: config.get("traceHeader").and_then(Value::as_str).map(str::to_owned),

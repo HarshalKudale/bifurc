@@ -6,8 +6,8 @@ Only the latest minor release of Bifurc gets security fixes.
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report it through GitHub's private vulnerability reporting (the "Security"
-tab of this repository), or write to **security@bifurc.app**.
+Please do not open a public issue. Report it privately through GitHub: the **Security** tab of this repository,
+then [Report a vulnerability](https://github.com/Bifurc/bifurc/security/advisories/new).
 
 You will get an acknowledgement within 7 days.
 

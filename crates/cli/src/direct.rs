@@ -696,7 +696,6 @@ pub fn verbs() -> Vec<Verb> {
                 Take::Bool,
                 "Whether HTTPS is served and intercepted (needs a root certificate: tls generate).",
             ),
-            option("telemetry", "telemetryEnabled", Take::Bool, "Whether anonymous usage analytics are sent."),
             option(
                 "updatecheck",
                 "updateCheckEnabled",

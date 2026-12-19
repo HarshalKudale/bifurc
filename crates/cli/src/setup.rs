@@ -141,7 +141,7 @@ mod tests {
 
     fn fresh() -> Value {
         json!({"termsAccepted": false, "privacyAccepted": false, "onboarded": false, "needsWorkspace": true,
-               "termsOfServiceUrl": "https://bifurc.app/tos", "privacyPolicyUrl": "https://bifurc.app/privacy"})
+               "termsOfServiceUrl": "https://bifurc.github.io/tos", "privacyPolicyUrl": "https://bifurc.github.io/privacy"})
     }
 
     fn walk(argv: &[&str], state: Value) -> (Result<String>, Vec<(String, Value)>) {
@@ -170,8 +170,8 @@ mod tests {
             err.to_string().lines().take(5).collect::<Vec<_>>(),
             [
                 "setup is not finished",
-                "terms      not accepted  https://bifurc.app/tos",
-                "privacy    not accepted  https://bifurc.app/privacy",
+                "terms      not accepted  https://bifurc.github.io/tos",
+                "privacy    not accepted  https://bifurc.github.io/privacy",
                 "workspace  none",
                 "finish it: bifurc setup --accept-terms --accept-privacy [--workspace <name>]",
             ]

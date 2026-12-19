@@ -59,11 +59,11 @@
   "error.accepted": "Die Zustimmung konnte nicht festgehalten werden. {message}",
   "error.finish": "Die Einrichtung konnte nicht abgeschlossen werden. {message}",
 
-  "terms.body": "Die Nutzungsbedingungen sind die Vereinbarung zwischen Nutzer und Bifurc: wofür die App verwendet werden darf, was sie mit und ohne mitbringt und wer wofür verantwortlich ist. Sie besagen auch, dass anonyme Nutzungsanalysen standardmäßig aktiviert sind und in den Einstellungen unter „Info“ deaktiviert werden können. Vor dem Fortfahren lesen.",
+  "terms.body": "Die Nutzungsbedingungen sind die Vereinbarung zwischen Nutzer und Bifurc: was die App mit und ohne mitbringt und wer wofür verantwortlich ist. Vor dem Fortfahren lesen.",
   "terms.link_label": "Die vollständigen Bedingungen:",
   "terms.accept_label": "Ich habe die Nutzungsbedingungen gelesen und akzeptiere sie",
 
-  "privacy.body": "Arbeitsbereiche, Anfragen und aufgezeichneter Datenverkehr bleiben auf diesem Computer. Bifurc sendet anonyme Nutzungsanalysen: welche Art von Aktion, über welche Oberfläche und auf welcher Plattform, und an welcher Stelle im Code von Bifurc ein Absturz oder Fehler auftrat. Niemals einen Namen, eine URL, einen Pfad oder etwas Eingegebenes. Sie sind nach der Zustimmung standardmäßig aktiviert und können jederzeit in den Einstellungen unter „Info“ deaktiviert werden; dass Bifurc auf diesem Gerät installiert wurde, wird dennoch einmalig gemeldet.",
+  "privacy.body": "Arbeitsbereiche, Anfragen und aufgezeichneter Datenverkehr bleiben auf diesem Computer. Bifurc hat keine Analysen und sendet nichts über Sie oder Ihre Nutzung. Einmal täglich fragt es bei GitHub nach einer neueren Version, was sich in den Einstellungen abschalten lässt; ansonsten verbindet es sich mit GitHub nur, wenn Sie sich zum Synchronisieren anmelden.",
   "privacy.link_label": "Die vollständige Erklärung:",
   "privacy.accept_label": "Ich habe die Datenschutzerklärung gelesen und akzeptiere sie",
 

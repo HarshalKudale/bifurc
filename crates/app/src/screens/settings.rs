@@ -45,9 +45,9 @@ use crate::{
 
 /// The Microsoft Store listing, whatever way this copy was installed; its page carries the ratings.
 const STORE_REVIEW_URL: &str = "https://apps.microsoft.com/detail/9ncb4fdzzqpv#ratings-and-reviews";
-const UPDATE_DOWNLOAD_PAGE: &str = "https://bifurc.app/download";
-const REPOSITORY_URL: &str = "https://github.com/HarshalKudale/bifurc";
-const RELEASES_URL: &str = "https://github.com/HarshalKudale/bifurc/releases";
+const UPDATE_DOWNLOAD_PAGE: &str = "https://github.com/Bifurc/bifurc/releases/latest";
+const REPOSITORY_URL: &str = "https://github.com/Bifurc/bifurc";
+const RELEASES_URL: &str = "https://github.com/Bifurc/bifurc/releases";
 
 // The engine's defaults for the settings below that are blank when unset (engine workspace/settings.rs).
 const DEFAULT_CAPTURE_LIMIT: u64 = 200;
@@ -1082,7 +1082,6 @@ impl SettingsScreen {
 
     fn about_page(&self, cx: &App) -> SettingPage {
         let engine = self.model.read(cx).engine().clone();
-        let (telemetry_read, telemetry_write) = (self.model.clone(), self.model.clone());
         let policy_url = self.model.read(cx).setup().privacy_policy_url.clone();
         let terms_url = self.model.read(cx).setup().terms_of_service_url.clone();
         let fact = |title: &'static str, value: String| {
@@ -1122,7 +1121,7 @@ impl SettingsScreen {
                 SettingItem::new(
                     t("settings.updates.releases_title"),
                     SettingField::render(|_, _, _| {
-                        Link::new("releases-link").href(RELEASES_URL).child("github.com/HarshalKudale/bifurc")
+                        Link::new("releases-link").href(RELEASES_URL).child("github.com/Bifurc/bifurc")
                     }),
                 )
                 .description(t("settings.updates.releases_description"))
@@ -1131,7 +1130,7 @@ impl SettingsScreen {
             .item(SettingItem::new(
                 t("settings.updates.source_title"),
                 SettingField::render(|_, _, _| {
-                    Link::new("repository-link").href(REPOSITORY_URL).child("github.com/HarshalKudale/bifurc")
+                    Link::new("repository-link").href(REPOSITORY_URL).child("github.com/Bifurc/bifurc")
                 }),
             ));
         let origin = if engine.started_here() {
@@ -1157,25 +1156,6 @@ impl SettingsScreen {
             ]),
             SettingGroup::new()
                 .title(t("settings.privacy.group"))
-                .item(
-                    SettingItem::new(
-                        t("settings.telemetry.title"),
-                        SettingField::switch(
-                            move |cx: &App| telemetry_read.read(cx).config().settings.telemetry_enabled,
-                            move |value: bool, cx: &mut App| {
-                                telemetry_write.update(cx, |model, cx| {
-                                    model.update_settings(json!({ "telemetryEnabled": value }), cx)
-                                })
-                            },
-                        ),
-                    )
-                    .description(t("settings.telemetry.description"))
-                    .keywords([
-                        t("settings.keywords.telemetry"),
-                        t("settings.keywords.tracking"),
-                        "posthog",
-                    ]),
-                )
                 .item(
                     SettingItem::new(
                         t("settings.about.terms"),

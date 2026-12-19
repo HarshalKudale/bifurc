@@ -25,9 +25,9 @@ use serde::Deserialize;
 
 use crate::i18n::{t, t_with};
 
-const REPOSITORY_URL: &str = "https://github.com/HarshalKudale/bifurc";
-const LICENSE_URL: &str = "https://github.com/HarshalKudale/bifurc/blob/master/LICENSE";
-const STRICT_URL: &str = "https://polyformproject.org/licenses/strict/1.0.0";
+const REPOSITORY_URL: &str = "https://github.com/Bifurc/bifurc";
+const LICENSE_URL: &str = "https://github.com/Bifurc/bifurc/blob/master/LICENSE";
+const AGPL_URL: &str = "https://www.gnu.org/licenses/agpl-3.0.html";
 
 #[derive(Debug, Deserialize)]
 struct Notices {
@@ -75,7 +75,7 @@ pub fn page() -> SettingPage {
             SettingItem::new(
                 t("licenses.own.license.title"),
                 SettingField::render(|_, _, _| {
-                    Link::new("own-license-link").href(STRICT_URL).child("PolyForm Strict 1.0.0 with additions")
+                    Link::new("own-license-link").href(AGPL_URL).child("GNU AGPL 3.0 or later")
                 }),
             )
             .description(t("licenses.own.license.description"))

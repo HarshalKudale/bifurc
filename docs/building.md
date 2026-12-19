@@ -36,8 +36,6 @@ Copy `.env.example` to `.env` (it is git-ignored). `crates/engine/build.rs` read
 | Variable | Effect when empty |
 | --- | --- |
 | `BIFURC_GITHUB_CLIENT_ID` | GitHub sign-in is off. For a dev build use your own GitHub OAuth App with device flow enabled. |
-| `BIFURC_POSTHOG_KEY` | The build sends no analytics (see [analytics.md](analytics.md)). |
-| `BIFURC_POSTHOG_HOST` | The default PostHog host. |
 
 ## Check
 

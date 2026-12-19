@@ -134,12 +134,15 @@ mod tests {
         let status = UpdateStatus::from_value(&json!({
             "currentVersion": "0.4.0", "channel": "installer", "enabled": true, "checking": false, "checkedAt": 5,
             "error": null,
-            "action": { "kind": "download", "url": "https://bifurc.app/download" },
+            "action": { "kind": "download", "url": "https://github.com/Bifurc/bifurc/releases/latest" },
             "available": { "version": "0.6.0", "summary": "Faster.", "notesUrl": null, "critical": true,
                            "skipped": false },
         }));
         assert!(status.checked && !status.checking);
-        assert_eq!(status.action, Some(UpdateAction::Download("https://bifurc.app/download".to_owned())));
+        assert_eq!(
+            status.action,
+            Some(UpdateAction::Download("https://github.com/Bifurc/bifurc/releases/latest".to_owned()))
+        );
         let update = status.announced().expect("an update");
         assert_eq!((update.version.as_str(), update.critical), ("0.6.0", true));
     }

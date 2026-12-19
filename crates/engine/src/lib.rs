@@ -6,7 +6,6 @@
 //! block that thread for long (a user script) runs on the blocking pool.
 
 pub mod analysis;
-pub mod analytics;
 pub mod capture;
 pub mod cassettes;
 pub mod certificates;
