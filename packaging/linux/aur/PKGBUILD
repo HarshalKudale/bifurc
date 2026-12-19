@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="{{SUMMARY}}"
 arch=('{{ARCH}}')
 url="{{HOMEPAGE}}"
-license=('LicenseRef-Bifurc')
+license=('AGPL-3.0-or-later')
 depends=('alsa-lib' 'fontconfig' 'gcc-libs' 'glibc' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland' 'zstd')
 optdepends=('git: workspace history and sync'
             'libcap: lets the reverse proxy listen on port 80'

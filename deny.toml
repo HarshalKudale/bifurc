@@ -96,7 +96,7 @@ ignore = [
 # [possible values: any SPDX 3.11 short identifier (+ optional exception)].
 allow = [
     # Bifurc's own crates.
-    "LicenseRef-Bifurc-PolyForm-Strict-1.0.0-with-additions",
+    "AGPL-3.0-or-later",
     # Permissive licenses of the dependency tree (cargo xtask licenses lists the notices we ship).
     "MIT",
     "MIT-0",
