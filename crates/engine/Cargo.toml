@@ -57,7 +57,7 @@ serde-saphyr = "1.3"
 # The local index of a workspace's request tree and mock tree.
 rusqlite = { version = "0.43", features = ["bundled"] }
 # The sandbox for request scripts, tests and proxy rule scripts.
-rquickjs = "0.14"
+rquickjs = "0.15"
 
 # gRPC: a dynamic client (no generated code) over tonic, messages as prost-reflect dynamic messages, .proto files compiled by protox.
 tonic = { version = "0.14", default-features = false, features = ["transport", "tls-ring", "tls-native-roots"] }
