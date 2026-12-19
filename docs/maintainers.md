@@ -11,7 +11,6 @@ start while one is left (`git grep -n 'TODO[(]owner[)]:'` lists them).
 - [ ] Create the Ko-fi page and fix the handle everywhere.
 - [ ] Install CLA Assistant (cla-assistant.io) on `bifurc` and `bifurc-extension`, linking to `CLA.md`. Put its badge in
   the README.
-- [ ] Create the `security@bifurc.app` alias, or switch `SECURITY.md` to `contact@bifurc.app`.
 - [ ] Record the legacy download count of `bifurc-releases` and commit it to the website (`LEGACY_DOWNLOADS` in
   `site.ts`):
 
@@ -38,7 +37,7 @@ start while one is left (`git grep -n 'TODO[(]owner[)]:'` lists them).
 - [ ] Turn on private vulnerability reporting, Dependabot alerts and security updates, and secret scanning with push
   protection.
 - [ ] Turn on Discussions.
-- [ ] Set the About fields: description, website `https://bifurc.app`, and topics (`api`, `proxy`, `mock-server`,
+- [ ] Set the About fields: description, website `https://bifurc.github.io`, and topics (`api`, `proxy`, `mock-server`,
   `http-debugging`, `rust`, `gpui`, `mcp`, `developer-tools`, `localhost`).
 - [ ] Delete the extension repo's old `https-changes` branch (identical to `master`).
 - [ ] In your own clone of `bifurc`, move the old commit hook out of the repo: it is removed from the tree, so copy

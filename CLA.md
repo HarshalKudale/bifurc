@@ -25,4 +25,4 @@ CLA bot asks, You agree to the following.
    any Contribution.
 6. **Notice.** You will tell the Maintainer if any statement above becomes untrue.
 
-Questions: contact@bifurc.app
+Questions: open an [issue](https://github.com/Bifurc/bifurc/issues), or use the [contact form](https://bifurc.github.io/contact).

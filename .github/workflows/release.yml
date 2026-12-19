@@ -160,6 +160,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: source
       - name: One SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}
@@ -169,10 +173,27 @@ jobs:
           cat SHA256SUMS-*.txt > SHA256SUMS.txt
           gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
           for f in SHA256SUMS-*.txt; do gh release delete-asset "$TAG" "$f" -y --repo "$GITHUB_REPOSITORY"; done
+      - name: The update manifest and the install script
+        # Installs read both from the newest release: releases/latest/download/stable.json and install.sh.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          # Start from the newest published release's manifest, so earlier releases and the channels carry over.
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern stable.json --output stable.json 2>/dev/null \
+            || echo "no earlier manifest; starting a new one"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[] | {(.name): .size}] | add' > sizes.json
+          args=(release --manifest stable.json --version "$VERSION" --tag "$TAG" --checksums SHA256SUMS.txt --sizes sizes.json)
+          [ -n "$TITLE" ] && args+=(--summary "$TITLE")
+          python3 source/scripts/update_manifest.py "${args[@]}"
+          tr -d '\r' < source/scripts/install.sh > install.sh
+          gh release upload "$TAG" stable.json install.sh --clobber --repo "$GITHUB_REPOSITORY"
           {
             echo "## Draft v${{ inputs.version }} is ready"
             echo "1. Download the UNSIGNED MSIX from the draft and submit it in Partner Center."
             echo "2. Delete that asset from the draft: \`gh release delete-asset $TAG Bifurc-${{ inputs.version }}-UNSIGNED-for-store-upload.msix -y\`"
             echo "3. Publish the draft; don't wait for the Store."
-            echo "4. Run Publish release in bifurc-studio. See docs/releasing.md."
+            echo "4. Once the Store has certified it, run the Store channel workflow. See docs/releasing.md."
           } >> "$GITHUB_STEP_SUMMARY"

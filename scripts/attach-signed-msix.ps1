@@ -16,7 +16,7 @@
 param(
   [Parameter(Mandatory)][ValidatePattern('^v\d+\.\d+\.\d+$')][string]$Tag,
   [Parameter(Mandatory)][string]$Path,
-  [string]$Repo = 'HarshalKudale/bifurc'
+  [string]$Repo = 'Bifurc/bifurc'
 )
 $ErrorActionPreference = 'Stop'
 $version = $Tag.Substring(1)

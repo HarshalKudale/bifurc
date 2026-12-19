@@ -1,11 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Questions and ideas
-    url: https://github.com/HarshalKudale/bifurc/discussions
-    about: Ask in Discussions
   - name: Security vulnerability
-    url: https://github.com/HarshalKudale/bifurc/security/advisories/new
+    url: https://github.com/Bifurc/bifurc/security/advisories/new
     about: Report it privately
   - name: Licensing
-    url: mailto:contact@bifurc.app
+    url: https://bifurc.github.io/contact
     about: A license other than the AGPL, or tell us your company uses Bifurc

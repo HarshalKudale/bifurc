@@ -63,7 +63,7 @@
   "terms.link_label": "Die vollständigen Bedingungen:",
   "terms.accept_label": "Ich habe die Nutzungsbedingungen gelesen und akzeptiere sie",
 
-  "privacy.body": "Arbeitsbereiche, Anfragen und aufgezeichneter Datenverkehr bleiben auf diesem Computer. Bifurc hat keine Analysen und sendet nichts über Sie oder Ihre Nutzung. Einmal täglich fragt es bei bifurc.app nach einer neueren Version, was sich in den Einstellungen abschalten lässt, und mit GitHub verbindet es sich nur, wenn Sie sich zum Synchronisieren anmelden.",
+  "privacy.body": "Arbeitsbereiche, Anfragen und aufgezeichneter Datenverkehr bleiben auf diesem Computer. Bifurc hat keine Analysen und sendet nichts über Sie oder Ihre Nutzung. Einmal täglich fragt es bei GitHub nach einer neueren Version, was sich in den Einstellungen abschalten lässt; ansonsten verbindet es sich mit GitHub nur, wenn Sie sich zum Synchronisieren anmelden.",
   "privacy.link_label": "Die vollständige Erklärung:",
   "privacy.accept_label": "Ich habe die Datenschutzerklärung gelesen und akzeptiere sie",
 

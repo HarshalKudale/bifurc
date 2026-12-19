@@ -25,7 +25,7 @@ cargo test --workspace --locked
 GitHub sign-in in a dev build needs your own GitHub OAuth App with device flow enabled. Put its client id in
 `.env` (see `.env.example`).
 
-User documentation lives on the website, [bifurc.app/docs](https://bifurc.app/docs). Developer documentation is
+User documentation lives on the website, [bifurc.github.io/docs](https://bifurc.github.io/docs). Developer documentation is
 in [docs/](docs/). Update the docs when behavior changes.
 
 ## Commits and PRs
@@ -39,4 +39,4 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## Need help?
 
-See [SUPPORT.md](SUPPORT.md), or write to **contact@bifurc.app**.
+See [SUPPORT.md](SUPPORT.md).

@@ -1,7 +1,7 @@
 {
   "page.title": "ライセンス",
   "own.license.title": "ライセンス",
-  "own.license.description": "Bifurc, created by Harshal Kudale (https://bifurc.app). GNU Affero General Public License 3.0 以降のもとで無料のオープンソースです。仕事でも自由に使用、変更、共有できます。変更版を配布したりネットワーク越しに提供したりする場合は、ソースコードとともに AGPL のもとで公開する必要があります。",
+  "own.license.description": "Bifurc, created by Harshal Kudale (https://github.com/Bifurc/bifurc). GNU Affero General Public License 3.0 以降のもとで無料のオープンソースです。仕事でも自由に使用、変更、共有できます。変更版を配布したりネットワーク越しに提供したりする場合は、ソースコードとともに AGPL のもとで公開する必要があります。",
   "own.full_text.title": "全文",
   "own.full_text.description": "{url} で確認できます",
   "assets.title": "同梱アセット",

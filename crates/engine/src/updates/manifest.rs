@@ -1,6 +1,6 @@
 //! The update manifest, and what it means for one install: the newest version it can have, and where from.
 //!
-//! The manifest is published at `https://bifurc.app/updates/v1/stable.json`:
+//! The manifest is attached to every release, as `https://github.com/Bifurc/bifurc/releases/latest/download/stable.json`:
 //!
 //! ```json
 //! {
@@ -8,7 +8,7 @@
 //!   "channels": { "store": "0.4.0", "winget": "0.5.0" },
 //!   "releases": [
 //!     { "version": "0.5.0", "date": "2026-10-20", "critical": false,
-//!       "summary": "…", "notesUrl": "https://bifurc.app/changelog",
+//!       "summary": "…", "notesUrl": "https://github.com/Bifurc/bifurc/releases/tag/v0.5.0",
 //!       "packages": { "zip-x64": { "url": "https://github.com/…/Bifurc-0.5.0-win-x64.zip", "sha256": "…", "size": 1 } } }
 //!   ]
 //! }
@@ -24,11 +24,12 @@ use serde_json::{Value, json};
 use super::channel::Channel;
 use crate::utils::json::{array_of, bool_of, opt_str, str_of};
 
-/// Where a download may come from, and where a link may lead: the repository's releases and the website. The
-/// trailing slash matters: it keeps `bifurc-evil` from matching.
-const TRUSTED_PREFIXES: [&str; 2] = ["https://github.com/HarshalKudale/bifurc/", "https://bifurc.app/"];
+/// Where a download may come from, and where a link may lead: the repository, under its name and under the name
+/// it had before it moved to the Bifurc organization (GitHub redirects that one). The trailing slash matters: it
+/// keeps `bifurc-evil` from matching.
+const TRUSTED_PREFIXES: [&str; 2] = ["https://github.com/Bifurc/bifurc/", "https://github.com/HarshalKudale/bifurc/"];
 /// Where a person gets Bifurc when the manifest names no file for their install.
-pub const DOWNLOAD_PAGE: &str = "https://bifurc.app/download";
+pub const DOWNLOAD_PAGE: &str = "https://github.com/Bifurc/bifurc/releases/latest";
 
 pub type Version = (u64, u64, u64);
 
@@ -110,7 +111,7 @@ mod tests {
             "schema": 1,
             "channels": { "store": "0.5.0" },
             "releases": [
-                { "version": "0.6.0", "summary": "six", "notesUrl": "https://bifurc.app/changelog",
+                { "version": "0.6.0", "summary": "six", "notesUrl": "https://github.com/Bifurc/bifurc/releases/tag/v0.6.0",
                   "packages": file("v0.6.0/Bifurc-0.6.0-win.zip") },
                 { "version": "0.5.0", "critical": true,
                   "packages": file("v0.5.0/Bifurc-0.5.0-win.zip") },
@@ -121,9 +122,9 @@ mod tests {
     }
 
     #[test]
-    fn only_this_repository_and_the_website_are_trusted() {
+    fn only_this_repository_is_trusted() {
         for url in [
-            "https://bifurc.app/dl/v0.6.5/Bifurc-0.6.5-win-x64.zip",
+            "https://github.com/Bifurc/bifurc/releases/download/v0.7.1/a.zip",
             "https://github.com/HarshalKudale/bifurc/releases/download/v0.6.5/a.zip",
         ] {
             assert_eq!(trusted(url), Some(url));
@@ -131,7 +132,8 @@ mod tests {
         for url in [
             "https://github.com/HarshalKudale/bifurc-releases/releases/download/v0.6.5/a.zip",
             "https://github.com/HarshalKudale/bifurcX/releases/download/v0.6.5/a.zip",
-            "https://bifurc.app.evil.example/a.zip",
+            "https://github.com/Bifurc/bifurc-evil/releases/download/v0.6.5/a.zip",
+            "https://bifurc.app/dl/v0.6.5/Bifurc-0.6.5-win-x64.zip",
         ] {
             assert_eq!(trusted(url), None);
         }
@@ -179,7 +181,7 @@ mod tests {
     fn a_download_from_anywhere_else_is_not_offered() {
         let mut manifest = manifest();
         manifest["releases"][0]["packages"][zip()]["url"] = json!("https://example.com/Bifurc-0.6.0-win.zip");
-        manifest["releases"][0]["notesUrl"] = json!("http://bifurc.app/changelog");
+        manifest["releases"][0]["notesUrl"] = json!("http://github.com/Bifurc/bifurc/releases/tag/v0.6.0");
         let plan = plan(&manifest, "0.5.0", Channel::Portable);
         assert_eq!(plan["downloadUrl"], Value::Null);
         assert_eq!(plan["notesUrl"], Value::Null);

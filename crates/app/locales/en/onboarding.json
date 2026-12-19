@@ -63,7 +63,7 @@
   "terms.link_label": "The full terms:",
   "terms.accept_label": "I have read and accept the terms of service",
 
-  "privacy.body": "Your workspaces, requests and captured traffic stay on this computer. Bifurc has no analytics and sends nothing about you or what you do. It asks bifurc.app once a day whether a newer version is out, which you can turn off in Settings, and talks to GitHub only when you sign in to sync.",
+  "privacy.body": "Your workspaces, requests and captured traffic stay on this computer. Bifurc has no analytics and sends nothing about you or what you do. It asks GitHub once a day whether a newer release is out, which you can turn off in Settings, and otherwise talks to GitHub only when you sign in to sync.",
   "privacy.link_label": "The full policy:",
   "privacy.accept_label": "I have read and accept the privacy policy",
 

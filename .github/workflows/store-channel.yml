@@ -1,0 +1,41 @@
+name: Store channel
+
+# Manual. Run once the Microsoft Store has certified a release: it records that version as what the Store and
+# winget have, in the update manifest attached to the newest release, so Store and winget installs are offered it.
+# See docs/releasing.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version the Store now has, without v (e.g. 0.7.1)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  channel:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Move the store and winget channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version"; exit 1; }
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern stable.json --output stable.json
+          for channel in store winget; do
+            python3 scripts/update_manifest.py channel --manifest stable.json --channel "$channel" --version "$VERSION"
+          done
+          gh release upload "$tag" stable.json --clobber --repo "$GITHUB_REPOSITORY"
+          echo "Store and winget installs are now offered $VERSION (manifest of $tag)." >> "$GITHUB_STEP_SUMMARY"

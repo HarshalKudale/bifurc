@@ -1,24 +1,32 @@
 # The update manifest
 
-A running Bifurc reads `https://bifurc.app/updates/v1/stable.json` to learn that a newer version exists. The
-website serves it as a static file, written by its **Publish release** workflow when a release is published here.
+A running Bifurc reads the update manifest to learn that a newer version exists. It is `stable.json`, attached
+to every release, and an engine reads it from the newest one:
+
+```text
+https://github.com/Bifurc/bifurc/releases/latest/download/stable.json
+```
+
+The **Release** workflow writes it (`scripts/update_manifest.py`), starting from the previous release's copy, and
+attaches it to the draft together with `install.sh`. The **Store channel** workflow moves the `store` and `winget`
+channels once the Store has certified a version.
 
 ## Schema v1
 
 ```json
 {
   "schema": 1,
-  "channels": { "store": "0.6.5", "winget": "0.6.5" },
+  "channels": { "store": "0.7.1", "winget": "0.7.1" },
   "releases": [
-    { "version": "0.6.5", "date": "2026-11-02", "critical": false,
-      "summary": "...", "notesUrl": "https://bifurc.app/changelog",
-      "packages": { "zip-x64": { "url": "https://bifurc.app/dl/v0.6.5/Bifurc-0.6.5-win-x64.zip", "sha256": "...", "size": 1 } } }
+    { "version": "0.7.1", "date": "2026-12-20", "critical": false,
+      "summary": "...", "notesUrl": "https://github.com/Bifurc/bifurc/releases/tag/v0.7.1",
+      "packages": { "zip-x64": { "url": "https://github.com/Bifurc/bifurc/releases/download/v0.7.1/Bifurc-0.7.1-win-x64.zip", "sha256": "...", "size": 1 } } }
   ]
 }
 ```
 
-`v1` in the address is a contract with every install already out there: a field is only ever **added**, and a
-field an engine does not know is ignored. The reader is `crates/engine/src/updates/manifest.rs`.
+`v1` is a contract with every install already out there: a field is only ever **added**, and a field an engine
+does not know is ignored. The reader is `crates/engine/src/updates/manifest.rs`.
 
 - `channels` names the version a store or package manager has. It lags the newest release until that store has
   accepted it, and an install from one of them is offered nothing newer. `store` and `winget` follow the Store; `aur`
@@ -29,19 +37,21 @@ field an engine does not know is ignored. The reader is `crates/engine/src/updat
 
 ## Where a download may come from
 
-An engine only follows a package URL under a trusted prefix (`TRUSTED_PREFIXES` in `manifest.rs`). Engines before
-0.6.5 trust only `github.com/HarshalKudale/bifurc-releases/` and `bifurc.app/`, so the manifest writes package URLs
-as
+An engine only follows a package or notes URL under a trusted prefix (`TRUSTED_PREFIXES` in `manifest.rs`): from
+0.7.1, `github.com/Bifurc/bifurc/` and `github.com/HarshalKudale/bifurc/` (the repository's name before it moved;
+GitHub redirects it). The trailing slash keeps `bifurc-evil` from matching.
 
-```text
-https://bifurc.app/dl/<tag>/<file>
-```
+## Installs from before 0.7.1
 
-The website answers that with a `302` to
-`https://github.com/HarshalKudale/bifurc/releases/download/<tag>/<file>`. The route accepts only a tag of the form
-`vX.Y.Z` and a file name of letters, digits, dots, dashes and underscores, so it cannot be used as an open
-redirect. Engines from 0.6.5 also trust `github.com/HarshalKudale/bifurc/` directly (with the trailing slash, so
-`bifurc-evil` does not match).
+Engines up to 0.7.0 read `https://bifurc.app/updates/v1/stable.json` and update macOS and Linux with
+`https://bifurc.app/install.sh`. Engines 0.6.5 to 0.7.0 trust package URLs under `github.com/HarshalKudale/bifurc/`
+only, and engines before 0.6.5 trust only `bifurc.app/`.
+
+While the `bifurc.app` domain lasts, it redirects to `https://bifurc.github.io`. The website build serves the newest
+release's `install.sh` at `/install.sh` and a copy of its manifest at `/updates/v1/stable.json`, with
+`github.com/Bifurc/bifurc/` rewritten to `github.com/HarshalKudale/bifurc/`, so those installs are offered 0.7.1 and
+take it. Both the engine and `curl -fsSL` follow redirects. Once the domain is gone, an install from before 0.7.1
+has to be updated by hand once.
 
 ## Testing against another manifest
 

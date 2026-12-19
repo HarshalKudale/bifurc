@@ -3,7 +3,7 @@
 ![Install size, idle memory and start-up compared](assets/bench.svg)
 
 Source: `assets/bench.json`. The current numbers are those measured for the
-[Bifurc vs Postman](https://bifurc.app/compare/postman) page, on Windows 11 in October 2026: Bifurc 0.6.1 with its
+[Bifurc vs Postman](https://bifurc.github.io/compare/postman) page, on Windows 11 in October 2026: Bifurc 0.6.1 with its
 proxy engine running against Postman 12.33.2, both idle after launch. Memory is the private working set, the figure
 Task Manager shows. Cold start was not measured in that run.
 

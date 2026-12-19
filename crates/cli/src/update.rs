@@ -78,9 +78,9 @@ mod tests {
     fn available() -> Value {
         json!({
             "currentVersion": "0.4.0", "channel": "installer", "checkedAt": 5, "error": null,
-            "action": { "kind": "download", "url": "https://bifurc.app/download" },
+            "action": { "kind": "download", "url": "https://github.com/Bifurc/bifurc/releases/latest" },
             "available": { "version": "0.6.0", "summary": "Faster.", "critical": true,
-                           "notesUrl": "https://bifurc.app/changelog" },
+                           "notesUrl": "https://github.com/Bifurc/bifurc/releases/tag/v0.6.0" },
         })
     }
 
@@ -91,7 +91,7 @@ mod tests {
         assert_eq!(
             out.unwrap(),
             "Bifurc 0.4.0 (installer): version 0.6.0 is available.\n  Faster.\n  It fixes a security problem.\n  \
-             Download: https://bifurc.app/download\n  What changed: https://bifurc.app/changelog"
+             Download: https://github.com/Bifurc/bifurc/releases/latest\n  What changed: https://github.com/Bifurc/bifurc/releases/tag/v0.6.0"
         );
         assert_eq!(calls[0].0, "update.status");
     }

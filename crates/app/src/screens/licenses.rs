@@ -25,8 +25,8 @@ use serde::Deserialize;
 
 use crate::i18n::{t, t_with};
 
-const REPOSITORY_URL: &str = "https://github.com/HarshalKudale/bifurc";
-const LICENSE_URL: &str = "https://github.com/HarshalKudale/bifurc/blob/master/LICENSE";
+const REPOSITORY_URL: &str = "https://github.com/Bifurc/bifurc";
+const LICENSE_URL: &str = "https://github.com/Bifurc/bifurc/blob/master/LICENSE";
 const AGPL_URL: &str = "https://www.gnu.org/licenses/agpl-3.0.html";
 
 #[derive(Debug, Deserialize)]

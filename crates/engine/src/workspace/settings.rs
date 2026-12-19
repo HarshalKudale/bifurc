@@ -22,9 +22,9 @@ pub const DEFAULT_APPROVAL_TIMEOUT_SECONDS: u64 = 300;
 /// The header that carries the capture id to the upstream, unless `traceHeader` says otherwise.
 pub const DEFAULT_TRACE_HEADER: &str = "x-bifurc-trace";
 /// Where the terms of service a first run asks the user to accept are published.
-pub const TERMS_OF_SERVICE_URL: &str = "https://bifurc.app/tos";
+pub const TERMS_OF_SERVICE_URL: &str = "https://bifurc.github.io/tos";
 /// Where the privacy policy a first run asks the user to accept is published.
-pub const PRIVACY_POLICY_URL: &str = "https://bifurc.app/privacy";
+pub const PRIVACY_POLICY_URL: &str = "https://bifurc.github.io/privacy";
 
 /// The settings object. Read fields through the accessors; mutate through [`AppSettings::set`] or
 /// [`AppSettings::as_value_mut`].

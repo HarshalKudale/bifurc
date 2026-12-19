@@ -43,6 +43,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check the third-party license notices are current
         run: cargo xtask licenses --check
+      - name: Test the update manifest tool and check the install script
+        run: |
+          python3 -m unittest scripts/test_update_manifest.py
+          sh -n scripts/install.sh
       - name: Audit dependencies (advisories, licenses, bans, sources)
         uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2
         with:

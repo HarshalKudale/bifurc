@@ -1,6 +1,6 @@
 # CLI
 
-The `bifurc` command runs requests, mocks, flows and the proxies of a workspace, and starts an engine when none runs. The user documentation with examples is on [bifurc.app/docs](https://bifurc.app/docs).
+The `bifurc` command runs requests, mocks, flows and the proxies of a workspace, and starts an engine when none runs. The user documentation with examples is on [bifurc.github.io/docs](https://bifurc.github.io/docs).
 
 Run `bifurc help <group>` for the verbs of a group, `bifurc help <group> --examples` for examples and `bifurc help --all` for everything. **Vaults are in beta** (`bifurc vault ...`).
 

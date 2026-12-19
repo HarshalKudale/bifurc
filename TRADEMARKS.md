@@ -8,4 +8,4 @@ grant any right to use them.
   Bifurc, and keep the attribution the LICENSE asks for.
 - You may refer to Bifurc by name to say what your own work works with.
 
-Ask at contact@bifurc.app for any other use of the name or logo.
+For any other use of the name or logo, ask through the [contact form](https://bifurc.github.io/contact).
