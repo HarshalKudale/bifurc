@@ -345,10 +345,6 @@ async fn a_first_run_is_onboarded_only_after_the_privacy_policy_is_accepted() {
     let setup = engine.call("setup.getState", json!({})).await;
     assert_eq!((setup["privacyAccepted"].as_bool(), setup["onboarded"].as_bool()), (Some(true), Some(true)));
     assert_eq!(setup["termsAccepted"], true);
-
-    assert_eq!(engine.call("config.get", json!({})).await["telemetryEnabled"], true);
-    engine.call("settings.update", json!({ "telemetryEnabled": false })).await;
-    assert_eq!(engine.call("config.get", json!({})).await["telemetryEnabled"], false);
 }
 
 #[tokio::test]

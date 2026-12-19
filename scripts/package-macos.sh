@@ -5,8 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The build bakes BIFURC_GITHUB_CLIENT_ID / BIFURC_POSTHOG_* into the engine from the environment or .env.
-[ -f .env ] || { echo ".env is missing at the repo root: the build would have no GitHub login or analytics keys" >&2; exit 1; }
+# The build bakes BIFURC_GITHUB_CLIENT_ID into the engine from the environment or .env.
+[ -f .env ] || { echo ".env is missing at the repo root: the build would have no GitHub login" >&2; exit 1; }
 set -a; . ./.env; set +a
 : "${BIFURC_GITHUB_CLIENT_ID:?BIFURC_GITHUB_CLIENT_ID is not set in .env}"
 

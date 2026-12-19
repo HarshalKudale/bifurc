@@ -102,11 +102,6 @@ impl AppSettings {
         self.0.get("tlsCaKeyPath").and_then(Value::as_str).map(str::to_string)
     }
 
-    /// `false` only when the user turned anonymous usage analytics off.
-    pub fn telemetry_enabled(&self) -> bool {
-        self.0.get("telemetryEnabled").and_then(Value::as_bool).unwrap_or(true)
-    }
-
     /// `false` only when the user turned the daily look for a newer version off.
     pub fn update_check_enabled(&self) -> bool {
         self.0.get("updateCheckEnabled").and_then(Value::as_bool).unwrap_or(true)

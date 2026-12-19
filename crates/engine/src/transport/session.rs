@@ -329,7 +329,6 @@ impl Session {
         tokio::spawn(async move {
             let registry = session.inner.opts.registry.clone();
             let client = ctx.session.as_ref().and_then(|s| s.client_name.clone());
-            let command = crate::analytics::describe(&action, &payload);
             // The command line runs in a session: a named one of its own, or the default one (see `env::session`).
             let in_session = ctx
                 .session
@@ -345,7 +344,7 @@ impl Session {
             };
             // Changes the command records say which client (and session) made them.
             let invoking = crate::workspace::changes::as_client(client.as_deref(), invoking);
-            // A handler that panics still answers: the client is not left waiting, and the failure is counted.
+            // A handler that panics still answers: the client is not left waiting.
             let result = std::panic::AssertUnwindSafe(crate::runtime::with_command(&action, invoking))
                 .catch_unwind()
                 .await
@@ -353,10 +352,6 @@ impl Session {
                     Err(EngineError::engine(format!("\"{action}\" crashed inside the engine"))
                         .keyed("transport.handler_crashed", json!({ "action": action })))
                 });
-            if let Some(client) = client.filter(|_| registry.is_registered(&action)) {
-                let outcome = result.as_ref().map_err(|error| error.code.as_str());
-                crate::analytics::record_command(command, &action, &client, outcome);
-            }
             let reply = match result {
                 Ok(data) => success(&id, data),
                 Err(error) => failure(&id, Some(&action), &error),

@@ -11,9 +11,9 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $repo
-# The build bakes BIFURC_GITHUB_CLIENT_ID / BIFURC_POSTHOG_* into the engine from the environment or .env.
+# The build bakes BIFURC_GITHUB_CLIENT_ID into the engine from the environment or .env.
 $envFile = Join-Path $repo ".env"
-if (-not (Test-Path $envFile)) { throw ".env is missing at the repo root: the build would have no GitHub login or analytics keys" }
+if (-not (Test-Path $envFile)) { throw ".env is missing at the repo root: the build would have no GitHub login" }
 foreach ($line in Get-Content $envFile) {
     if ($line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$' -and $line -notmatch '^\s*#') {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2].Trim("'", '"'), "Process")

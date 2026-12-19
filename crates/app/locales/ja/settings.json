@@ -74,8 +74,6 @@
   "keywords.download": "ダウンロード",
   "keywords.automatic": "自動",
   "keywords.network": "ネットワーク",
-  "keywords.telemetry": "テレメトリ",
-  "keywords.tracking": "トラッキング",
 
   "engine.name": "エンジン",
   "engine.runtime_group": "エンジンのランタイム",
@@ -162,8 +160,6 @@
   "about.terms": "利用規約",
   "about.privacy_policy": "プライバシーポリシー",
 
-  "telemetry.title": "匿名の利用状況の分析",
-  "telemetry.description": "既定でオンです。アプリや自分のワークスペースで行った操作の種類と、クラッシュやエラーが Bifurc のコードのどこで発生したかのみで、内容は送信されません。オフの場合は、このデバイスに Bifurc がインストールされたことのみが、1 回だけ報告されます。",
 
   "privacy.group": "プライバシー",
 

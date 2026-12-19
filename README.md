@@ -129,7 +129,8 @@ cargo dev:ui
 Per-OS dependencies, the `.env` file and the packaging targets are in [docs/building.md](docs/building.md). The
 developer docs are in [docs/](docs/); the user documentation is on [bifurc.app/docs](https://bifurc.app/docs).
 
-Builds you make yourself send no analytics. See [docs/analytics.md](docs/analytics.md).
+Bifurc has no analytics or telemetry. On its own it only looks for a newer version once a day (you can turn that
+off in Settings) and talks to GitHub when you sign in to sync.
 
 ```bash
 cargo test --workspace --locked

@@ -154,7 +154,6 @@ async fn bootstrap_workspaces(mut settings: AppSettings) -> Result<AppSettings> 
         }
         if let Err(err) = init_workspace_repo(id).await {
             notice(&format!("workspace \"{id}\": could not prepare its git repository: {err}"));
-            crate::analytics::failed("workspace_repo_init");
         }
         crate::vault::move_off_repository(id);
         crate::gitops::start_auto_sync(id);
@@ -211,14 +210,10 @@ impl WorkspaceHost {
         let registry = Arc::new(registry);
 
         set_data_root(&opts.data_dir)?;
-        // Before anything that can fail, so that what fails while starting is reported too.
         notice("starting: data directory set");
-        crate::analytics::start(opts.transport.kind().as_str());
-        notice("starting: analytics started");
         // Before anything reads the data. A failure keeps the backup and the data as the last step left it.
         if let Err(err) = crate::workspace::migrations::run(&data_dir(), crate::ENGINE_VERSION) {
             notice(&format!("data migration failed: {err}"));
-            crate::analytics::failed("migration");
         }
         let log = EventLog::new(bus());
         crate::capture::start_capture_recording();
@@ -412,14 +407,12 @@ impl WorkspaceHost {
                         }
                         Err(err) => {
                             notice(&format!("companion on {port} FAILED to start: {}", err.message));
-                            crate::analytics::failed("companion_start");
                         }
                     },
                     None => {
                         notice(&format!(
                             "companion FAILED to start: no free port within {SCAN_LIMIT} of {base} — set a different                          base in Settings → Ports"
                         ));
-                        crate::analytics::failed("companion_no_port");
                     }
                 }
                 let path = path.clone().unwrap_or_else(|| engine_socket_path(&opts.data_dir));
@@ -508,7 +501,6 @@ impl WorkspaceHost {
         crate::gitops::stop_all_auto_sync();
         crate::gitops::stop_history_watch();
         crate::capture::flush_capture();
-        crate::analytics::stop().await;
         crate::updates::stop();
         self.sweeper.abort();
         bind_forward_proxy(None);

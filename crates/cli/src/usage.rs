@@ -80,7 +80,7 @@ Groups (bifurc <group> --help shows the arguments and options of each verb)
                                                                       Encrypted secrets
   account       list | login | repos | logout                         GitHub sign-in
   proxy         status | start | stop | restart                       The forward and the reverse proxy
-  settings      show | update                                         Ports, HTTPS, telemetry
+  settings      show | update                                         Ports, HTTPS, update check
   tls           status | generate | export | importcert | importkey | remove
                                                                       The root certificate of HTTPS interception
   services      list | define | up | down | restart | remove | ps | show   Dev servers the engine runs; local ports
@@ -703,7 +703,7 @@ The forward proxy (rules, mocks, capture) and the reverse proxy (<sub>.localhost
 
 const SETTINGS: &str = "Usage: bifurc settings <verb>
 
-  show                                   The ports, and whether HTTPS, telemetry and the update check are on";
+  show                                   The ports, and whether HTTPS and the update check are on";
 
 const TLS: &str = "Usage: bifurc tls <verb>
 

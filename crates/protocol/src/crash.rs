@@ -10,9 +10,8 @@
 //! { "kind": "failure", "process": "desktop", "version": "0.5.0", …, "what": "engine_start" }
 //! ```
 //!
-//! The file stays on this machine, whole: it is what a user attaches to an issue. The engine reads the
-//! reports and sends on only where in Bifurc's own code it happened, never the message or the backtrace
-//! (`analytics` in `crates/engine`).
+//! The file stays on this machine and is never sent anywhere: it is what a user attaches to an issue. Only the
+//! newest [`KEPT`] reports are kept.
 
 use std::{
     path::{Path, PathBuf},
@@ -23,6 +22,9 @@ use serde_json::{Value, json};
 
 /// The folder of the reports, inside the data directory.
 pub const DIR: &str = "crashes";
+
+/// How many reports the folder keeps; the oldest go first.
+pub const KEPT: usize = 20;
 
 fn write(data_dir: &Path, process: &str, version: &str, kind: &str, more: Value) {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64);
@@ -36,6 +38,21 @@ fn write(data_dir: &Path, process: &str, version: &str, kind: &str, more: Value)
     let dir = data_dir.join(DIR);
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join(format!("{at}-{process}-{}.json", std::process::id())), report.to_string());
+    prune(&dir);
+}
+
+/// Keep only the newest [`KEPT`] reports in `dir`. A file's name begins with when it was written.
+fn prune(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    files.sort();
+    for old in &files[..files.len().saturating_sub(KEPT)] {
+        let _ = std::fs::remove_file(old);
+    }
 }
 
 /// Leave a report whenever this process panics, then panic as it would have. Call it once, first thing.
@@ -76,6 +93,28 @@ mod tests {
             (&json!("failure"), &json!("desktop"), &json!("engine_start"))
         );
         assert!(report["at"].as_u64().unwrap() > 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_the_newest_reports_are_kept() {
+        let dir = std::env::temp_dir().join(format!("bifurc-crash-prune-test-{}", std::process::id()));
+        let folder = dir.join(DIR);
+        std::fs::create_dir_all(&folder).unwrap();
+        for at in 0..KEPT + 5 {
+            std::fs::write(folder.join(format!("{at:04}-engine-1.json")), "{}").unwrap();
+        }
+        failure(&dir, "desktop", "0.5.0", "engine_start");
+        let mut names: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), KEPT);
+        // The oldest went; the one just written stayed.
+        assert_eq!(names[0], format!("{:04}-engine-1.json", 6));
+        assert!(names.last().unwrap().ends_with(&format!("-desktop-{}.json", std::process::id())));
         let _ = std::fs::remove_dir_all(dir);
     }
 

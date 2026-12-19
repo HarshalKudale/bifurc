@@ -120,8 +120,6 @@ jobs:
           RELEASE_TAG: v${{ inputs.version }}
           BIFURC_BUILD_TARGET: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
           BIFURC_GITHUB_CLIENT_ID: ${{ secrets.BIFURC_GITHUB_CLIENT_ID }}
-          BIFURC_POSTHOG_KEY: ${{ secrets.BIFURC_POSTHOG_KEY }}
-          BIFURC_POSTHOG_HOST: ${{ secrets.BIFURC_POSTHOG_HOST }}
           TARGETS: ${{ matrix.targets }}
         run: cargo xtask package --target "$TARGETS" --release-tag "$RELEASE_TAG"
       - name: Name the files

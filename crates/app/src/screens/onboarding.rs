@@ -3,8 +3,7 @@
 //! It is a short walk in a fixed order. The terms of service come first and the privacy policy second, and
 //! nothing else is reachable until both are accepted; then what the app does, how it looks, HTTPS, the two
 //! proxies' ports, and last the first workspace. Everything after the policy can be left as it is and changed
-//! later in Settings. Usage analytics are not asked about here: accepting the terms and the policy is what
-//! allows them, and the switch that turns them off is in Settings, under About.
+//! later in Settings.
 //!
 //! Nothing here is this view's to keep. That the terms and the policy were accepted and that the walk was
 //! finished are the engine's (`setup.acceptTerms`, `setup.acceptPrivacy`, `setup.complete`), as are the ports,

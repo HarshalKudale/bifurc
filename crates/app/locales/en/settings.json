@@ -74,8 +74,6 @@
   "keywords.download": "download",
   "keywords.automatic": "automatic",
   "keywords.network": "network",
-  "keywords.telemetry": "telemetry",
-  "keywords.tracking": "tracking",
 
   "engine.name": "Engine",
   "engine.runtime_group": "Engine runtime",
@@ -162,8 +160,6 @@
   "about.terms": "Terms of service",
   "about.privacy_policy": "Privacy policy",
 
-  "telemetry.title": "Anonymous usage analytics",
-  "telemetry.description": "On by default. What kind of thing you do in the app and in your own workspaces, and where in Bifurc's own code it crashed or failed, never its content. Off, only that Bifurc was installed on this device is reported, once.",
 
   "privacy.group": "Privacy",
 

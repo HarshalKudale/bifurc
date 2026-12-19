@@ -1679,7 +1679,7 @@ pub fn catalog() -> Vec<Tool> {
         Row {
             name: "settings_show",
             words: &["settings", "show"],
-            summary: "Show the engine's ports and whether HTTPS, telemetry and the update check are on.",
+            summary: "Show the engine's ports and whether HTTPS and the update check are on.",
             details: "",
             effect: Effect::Reads,
             upfront: false,

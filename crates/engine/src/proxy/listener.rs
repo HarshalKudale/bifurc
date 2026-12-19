@@ -128,7 +128,6 @@ impl ListenerCore {
         let error = bind_error(err, port);
         emit_server_error(&error.message);
         self.state.lock().error = Some(error);
-        crate::analytics::failed("listener_bind");
     }
 
     async fn rebind(&self, port: u16, generation: u64, handler: ConnectionHandler) {

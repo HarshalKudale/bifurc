@@ -1,11 +1,10 @@
-//! Bakes the engine's build-time settings into the binary: `BIFURC_GITHUB_CLIENT_ID`, the PostHog project
-//! `BIFURC_POSTHOG_KEY` / `BIFURC_POSTHOG_HOST`. Each comes from the build's environment, else from the
-//! untracked `.env` at the repository root, so it is in every binary built here and never in the repository.
+//! Bakes the engine's build-time settings into the binary: `BIFURC_GITHUB_CLIENT_ID`. It comes from the
+//! build's environment, else from the untracked `.env` at the repository root, so it is in every binary built here and never in the repository.
 //! On Windows it also compiles the app icon into `bifurc-engine.exe`, for Task Manager and Explorer.
 
 use std::{env, fs, path::Path};
 
-const KEYS: [&str; 3] = ["BIFURC_GITHUB_CLIENT_ID", "BIFURC_POSTHOG_KEY", "BIFURC_POSTHOG_HOST"];
+const KEYS: [&str; 1] = ["BIFURC_GITHUB_CLIENT_ID"];
 
 /// The value of `key` in a `.env` file: `KEY=value` lines, `#` comments, optional quotes.
 fn lookup(text: &str, key: &str) -> Option<String> {

@@ -1082,7 +1082,6 @@ impl SettingsScreen {
 
     fn about_page(&self, cx: &App) -> SettingPage {
         let engine = self.model.read(cx).engine().clone();
-        let (telemetry_read, telemetry_write) = (self.model.clone(), self.model.clone());
         let policy_url = self.model.read(cx).setup().privacy_policy_url.clone();
         let terms_url = self.model.read(cx).setup().terms_of_service_url.clone();
         let fact = |title: &'static str, value: String| {
@@ -1157,25 +1156,6 @@ impl SettingsScreen {
             ]),
             SettingGroup::new()
                 .title(t("settings.privacy.group"))
-                .item(
-                    SettingItem::new(
-                        t("settings.telemetry.title"),
-                        SettingField::switch(
-                            move |cx: &App| telemetry_read.read(cx).config().settings.telemetry_enabled,
-                            move |value: bool, cx: &mut App| {
-                                telemetry_write.update(cx, |model, cx| {
-                                    model.update_settings(json!({ "telemetryEnabled": value }), cx)
-                                })
-                            },
-                        ),
-                    )
-                    .description(t("settings.telemetry.description"))
-                    .keywords([
-                        t("settings.keywords.telemetry"),
-                        t("settings.keywords.tracking"),
-                        "posthog",
-                    ]),
-                )
                 .item(
                     SettingItem::new(
                         t("settings.about.terms"),

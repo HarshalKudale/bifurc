@@ -27,9 +27,8 @@ start while one is left (`git grep -n 'TODO[(]owner[)]:'` lists them).
   `bifurc-extension`, and uninstall the runner services on the machines.
 - [ ] **Actions, General:** require approval for all external contributors; workflow permissions "Read repository
   contents"; uncheck "Allow GitHub Actions to create and approve pull requests".
-- [ ] **Environment `release`** (app): add the secrets `BIFURC_POSTHOG_KEY`, `BIFURC_POSTHOG_HOST` and
-  `BIFURC_GITHUB_CLIENT_ID`; set yourself as required reviewer; allow only the `master` branch. Delete the old repo
-  variables of the same names.
+- [ ] **Environment `release`** (app): add the secret `BIFURC_GITHUB_CLIENT_ID`; set yourself as required reviewer;
+  allow only the `master` branch. Delete the old repo variable of the same name.
 - [ ] **Rulesets** "Protect master" (and "Protect release/**" on the app): restrict deletions, block force pushes,
   require linear history, require a PR with 1 approval, dismiss stale approvals, require review from Code Owners,
   require conversation resolution, require the status checks `all-green` and `license/cla` with branches up to date.
