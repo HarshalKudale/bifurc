@@ -12,7 +12,7 @@
   <a href="https://github.com/HarshalKudale/bifurc/releases"><img src="https://img.shields.io/endpoint?url=https://bifurc.app/badge/downloads.json" alt="Downloads"></a>
   <a href="https://chromewebstore.google.com/detail/dcifgipphabedoiemccjpocgiganpjhi"><img src="https://img.shields.io/chrome-web-store/users/dcifgipphabedoiemccjpocgiganpjhi" alt="Chrome users"></a>
   <a href="https://addons.mozilla.org/firefox/addon/bifurc-companion/"><img src="https://img.shields.io/amo/users/bifurc-companion" alt="Firefox users"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Bifurc%20License%20(non--commercial)-blue" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License"></a>
   <a href="https://github.com/HarshalKudale/bifurc/stargazers"><img src="https://img.shields.io/github/stars/HarshalKudale/bifurc?style=flat" alt="Stars"></a>
   <a href="https://ko-fi.com/codewrath"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
   <a href="https://github.com/sponsors/HarshalKudale"><img src="https://img.shields.io/github/sponsors/HarshalKudale" alt="Sponsors"></a>
@@ -31,8 +31,8 @@ own machine. It gives local services names (`api.localhost`), captures what they
 they receive, and sends requests for REST, GraphQL, SOAP, gRPC, WebSocket and more. Everything you save is a file
 in a git-backed workspace on your disk. No account is needed.
 
-Bifurc is **open source, free for personal non-commercial use**. Commercial or enterprise use needs written
-permission, and redistribution is not allowed. See [License](#license).
+Bifurc is **free and open source** under the [GNU AGPL 3.0](LICENSE). Use it at home or at work. See
+[License](#contributing-security-license).
 
 ## Install
 
@@ -93,8 +93,8 @@ documentation at the time of writing. See the pages for the notes and the dates.
 
 | | Bifurc | Postman | Charles | Fiddler Classic |
 | --- | --- | --- | --- | --- |
-| Price | Free for personal use | Free plan limited to one user; paid team plans | Paid licence, free trial | Free |
-| Source available | Yes | No | No | No |
+| Price | Free, also at work | Free plan limited to one user; paid team plans | Paid licence, free trial | Free |
+| Open source | Yes (AGPL 3.0) | No | No | No |
 | Account needed | No | Used for sync and collaboration | No | No |
 | Workspaces as files in git | Yes | No (Postman's cloud) | No | No |
 | Custom `*.localhost` domains | Yes | No | No | No |
@@ -149,9 +149,21 @@ Bifurc is free and maintained by one person. If it saves you time:
 - **Contributing:** read [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need a signed [CLA](CLA.md). Vaults are in beta, so please
   don't open feature PRs for them yet.
 - **Security:** report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
-- **License:** [LICENSE](LICENSE) is the PolyForm Strict License 1.0.0 plus some added permissions. In plain words:
-  free for personal and non-commercial use; you may change your own copy and send changes upstream; commercial or
-  enterprise use needs written permission; no redistribution of Bifurc or of changed versions. The Bifurc name and
-  logo are covered by [TRADEMARKS.md](TRADEMARKS.md). This is not an OSI-approved license.
+- **License:** [GNU Affero General Public License 3.0 or later](LICENSE), with an attribution term. In plain words:
+  - Anyone, people and companies alike, may use Bifurc for free, change it and share it.
+  - If you share a changed version, or run one for others over a network, you must publish its source under the
+    AGPL too.
+  - Keep the credit "Bifurc, created by Harshal Kudale" in the About and Licenses screens and in the README.
+  - The Bifurc name and logo are covered by [TRADEMARKS.md](TRADEMARKS.md): a fork you distribute needs its own
+    name.
+
+### Using Bifurc at your company?
+
+You don't need permission. We'd still love to hear about it: email contact@bifurc.app, and with your OK we'll list
+you under "Used by".
+
+If the AGPL doesn't work for your organization, for example because your policy doesn't allow AGPL software or
+you want to ship a changed version without publishing its source, ask at the same address for a separate
+license. Paying for it is up to you.
 
 **Contact:** contact@bifurc.app

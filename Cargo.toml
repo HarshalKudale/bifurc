@@ -28,7 +28,7 @@ default-members = [
 [workspace.package]
 version = "0.7.0"
 edition = "2024"
-license = "LicenseRef-Bifurc-PolyForm-Strict-1.0.0-with-additions"
+license = "AGPL-3.0-or-later"
 authors = ["Harshal Kudale"]
 
 [profile.release]

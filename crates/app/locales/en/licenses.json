@@ -1,7 +1,7 @@
 {
   "page.title": "Licenses",
   "own.license.title": "License",
-  "own.license.description": "Free for personal, non-commercial use. Commercial or enterprise use needs written permission, and it may not be redistributed.",
+  "own.license.description": "Bifurc, created by Harshal Kudale (https://bifurc.app). Free and open source under the GNU Affero General Public License 3.0 or later: use it, change it and share it, also at work. Changed versions you share, or run for others over a network, must stay under the AGPL with their source.",
   "own.full_text.title": "Full text",
   "own.full_text.description": "Read it at {url}",
   "assets.title": "Bundled assets",
